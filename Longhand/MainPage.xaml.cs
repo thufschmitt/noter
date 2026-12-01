@@ -437,15 +437,16 @@ public sealed partial class MainPage : Page, IPageView
             Canvas.SetLeft(margin, MarginX - 16);
             RuleLayer.Children.Add(margin);
 
-            var title = _sheetTitle = new TextBlock { Text = "LONGHAND", FontSize = 13, FontWeight = Windows.UI.Text.FontWeights.SemiBold, Foreground = _muted, CharacterSpacing = 60 };
-            title.Visibility = Crumbs.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+            var title = new TextBlock { Text = "LONGHAND", FontSize = 13, FontWeight = Windows.UI.Text.FontWeights.SemiBold, Foreground = _muted, CharacterSpacing = 60 };
+            // In the notebook the page's own title box takes its place.
+            title.Visibility = AppKind.IsCalendar ? Visibility.Visible : Visibility.Collapsed;
             Canvas.SetLeft(title, MarginX);
             Canvas.SetTop(title, 48);
             RuleLayer.Children.Add(title);
 
             var date = new TextBlock { Text = DateTime.Now.ToString("MMM d, yyyy").ToUpperInvariant(), FontSize = 13, FontWeight = Windows.UI.Text.FontWeights.SemiBold, Foreground = _muted, Width = 200, TextAlignment = TextAlignment.Right };
             Canvas.SetLeft(date, _sheetWidth - RightPad - 200);
-            Canvas.SetTop(date, 48);
+            Canvas.SetTop(date, AppKind.IsCalendar ? 48 : 64);
             RuleLayer.Children.Add(date);
         }
         double y = _rulesDrawnTo == 0 ? Top : _rulesDrawnTo + LineHeight;
@@ -590,7 +591,6 @@ public sealed partial class MainPage : Page, IPageView
     readonly StackPanel _conversationList = new();
     readonly TextBlock _contentsTitle = new() { Text = "CONTENTS", FontSize = 13, FontWeight = Windows.UI.Text.FontWeights.SemiBold, CharacterSpacing = 60, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
     readonly Button _archiveBack = new(), _foldContents = new(), _swapSide = new(), _newPage = new(), _archivedToggle = new();
-    TextBlock? _sheetTitle;
     string? _armedDelete, _renaming, _dragId;
     bool _showArchived, _contentsOpen, _wasWide, _placed;
 
@@ -701,6 +701,7 @@ public sealed partial class MainPage : Page, IPageView
             await _session.NewConversationAsync();
         });
         Root.SizeChanged += (_, _) => PlaceContents();
+        SetUpTitleBox();
         // Titles, new pages and moves arrive when the list is saved.
         _data.IndexSaved += RenderConversations;
         _contentsOpen = !ContentsFolded;
@@ -773,13 +774,55 @@ public sealed partial class MainPage : Page, IPageView
             _conversationList.Children.Add(Entry(row.Note, row.Depth, _showArchived));
     }
 
+    string? _titleFor;
+
+    /// <summary>
+    /// The title box at the top of the page: what is typed there names the page, once you're done (Enter, or leaving the box).
+    /// Left empty, the automatic title from the first thing the model heard shows in grey.
+    /// </summary>
+    void SetUpTitleBox()
+    {
+        TitleBox.Visibility = Visibility.Visible;
+        TitleBox.FontFamily = _handFont;
+        TitleBox.Foreground = _uiText;
+        TitleBox.BorderBrush = _rule;
+        async Task Save()
+        {
+            if (_titleFor is not { } id || _session.Index.Find(id) is not { } page) return;
+            if (TitleBox.Text.Trim() == page.CustomTitle) return;
+            await _session.RenameConversationAsync(id, TitleBox.Text);
+        }
+        TitleBox.LostFocus += (_, _) => Guard(Save);
+        TitleBox.KeyDown += (_, e) =>
+        {
+            if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; Focus(FocusState.Programmatic); }
+            else if (e.Key == Windows.System.VirtualKey.Escape)
+            {
+                e.Handled = true;
+                TitleBox.Text = _session.Index.Find(_titleFor)?.CustomTitle ?? "";
+                Focus(FocusState.Programmatic);
+            }
+        };
+    }
+
+    void RenderTitle()
+    {
+        var page = _session.Index.Find(_session.CurrentId);
+        TitleBox.PlaceholderText = page is { AutoTitle.Length: > 0 } ? page.AutoTitle : "Title";
+        // Not while it is being typed in, unless another page was opened meanwhile.
+        if (TitleBox.FocusState != FocusState.Unfocused && _titleFor == _session.CurrentId) return;
+        _titleFor = _session.CurrentId;
+        TitleBox.Text = page?.CustomTitle ?? "";
+    }
+
     void RenderCrumbs()
     {
+        RenderTitle();
+        // Only the pages above this one: its own name is in the title box below.
         var path = _session.Index.Path(_session.CurrentId);
         Crumbs.Children.Clear();
         bool nested = path.Count > 1;
         Crumbs.Visibility = nested ? Visibility.Visible : Visibility.Collapsed;
-        if (_sheetTitle is not null) _sheetTitle.Visibility = nested ? Visibility.Collapsed : Visibility.Visible;
         if (!nested) return;
         TextBlock Label(string text) => new() { Text = text.ToUpperInvariant(), FontSize = 13, FontWeight = Windows.UI.Text.FontWeights.SemiBold, CharacterSpacing = 60, Foreground = _muted, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 220, VerticalAlignment = VerticalAlignment.Center };
         for (int i = 0; i < path.Count; i++)
@@ -787,12 +830,7 @@ public sealed partial class MainPage : Page, IPageView
             var page = path[i];
             if (i > 0) Crumbs.Children.Add(new TextBlock { Text = "›", Foreground = _muted, Margin = new Thickness(2, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center });
             if (i == path.Count - 1)
-            {
-                var here = Label(page.Title);
-                here.Margin = new Thickness(6, 0, 6, 0);
-                Crumbs.Children.Add(here);
                 continue;
-            }
             var label = Label(page.Title);
             label.TextDecorations = Windows.UI.Text.TextDecorations.Underline;
             var up = new Button { Content = label, Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0), Padding = new Thickness(6, 4, 6, 4) };

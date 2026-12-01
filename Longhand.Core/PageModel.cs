@@ -13,8 +13,6 @@ public static class PageLayout
     /// <summary>The longest note that can be typed.</summary>
     public const int MaxTyped = 4000;
 
-    public const string HintText = "Write anything with your pen: a question, a sum, a sketch. Then tap Ask, and I'll reply right here on the page.";
-
     /// <summary>The first ruled line at or below <paramref name="y"/>.</summary>
     public static double RuleAtOrBelow(double y) => Top + Math.Max(0, Math.Ceiling((y - Top) / LineHeight)) * LineHeight;
 }

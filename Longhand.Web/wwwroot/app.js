@@ -1190,20 +1190,46 @@ function button(label, title, onclick) {
   return b;
 }
 
+// The title box at the top of the page: what you type there names the page (sent when you're done, or after a pause). Left
+// empty, the automatic title from the first thing the model heard shows in grey.
+let titleTimer = 0, titleFor = null;
+function renderTitle() {
+  const box = $('pageTitle');
+  box.hidden = false;
+  document.body.classList.add('notebook');
+  box.placeholder = conversationState.auto || 'Title';
+  if (document.activeElement === box && titleFor === conversationState.current) return;
+  titleFor = conversationState.current;
+  box.value = conversationState.name || '';
+}
+function saveTitle() {
+  clearTimeout(titleTimer);
+  const box = $('pageTitle');
+  if (!titleFor || box.value.trim() === (conversationState.name || '').trim()) return;
+  send({ t: 'rename', id: titleFor, name: box.value });
+}
+$('pageTitle').addEventListener('input', () => { clearTimeout(titleTimer); titleTimer = setTimeout(saveTitle, 700); });
+$('pageTitle').addEventListener('blur', saveTitle);
+$('pageTitle').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); $('pageTitle').blur(); }
+  else if (e.key === 'Escape') { $('pageTitle').value = conversationState.name || ''; clearTimeout(titleTimer); $('pageTitle').blur(); }
+});
+
 // The header of the page says where it is; the pages above it can be tapped.
 function renderCrumbs() {
   if (calendarMode) return;
+  renderTitle();
   const crumbs = $('crumbs'), path = conversationState.path || [];
   crumbs.textContent = '';
+  // Only the pages above this one: its own name is in the title box below.
   const nested = path.length > 1;
   crumbs.hidden = !nested;
-  document.body.classList.toggle('crumbs', nested);
   if (!nested) return;
-  path.forEach((p, i) => {
+  path.slice(0, -1).forEach((p, i) => {
     if (i > 0) { const sep = document.createElement('span'); sep.className = 'sep'; sep.textContent = '›'; crumbs.append(sep); }
-    if (i < path.length - 1) crumbs.append(button(p.title, 'Open ' + p.title, () => openPage(p.id)));
-    else { const here = document.createElement('span'); here.className = 'here'; here.textContent = p.title; crumbs.append(here); }
+    crumbs.append(button(p.title, 'Open ' + p.title, () => openPage(p.id)));
   });
+  const sep = document.createElement('span'); sep.className = 'sep'; sep.textContent = '›'; crumbs.append(sep);
 }
 
 // Dragging a page in the contents: onto the top or bottom of another to go before or after it, onto its middle to go under it,

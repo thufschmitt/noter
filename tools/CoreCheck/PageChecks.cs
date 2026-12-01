@@ -168,7 +168,7 @@ static class PageChecks
 
         // ----- a fresh page -----
         await session.StartAsync();
-        check("a new page has only the hint, and nothing to answer", session.Notes.Count == 1 && session.Notes[0].IsHint && session.PendingCount == 0 && session.Index.Items.Count == 1);
+        check("a new page is empty, with nothing to answer", session.Notes.Count == 0 && session.PendingCount == 0 && session.Index.Items.Count == 1);
         check("a blank page is what New conversation would give", session.IsBlankNow);
         check("the page is shown once on start", view.Shown == 1 && !view.State.CanAsk);
 
@@ -238,7 +238,7 @@ static class PageChecks
         int answers = session.Notes.Count(n => !n.IsHint);
         int inkCount = view.Ink.Count;
         await session.NewConversationAsync();
-        check("a new conversation starts on an empty page", session.CurrentId != firstId && view.Ink.Count == 0 && session.Notes.Count == 1 && session.Notes[0].IsHint && session.Index.Items.Count == 2);
+        check("a new conversation starts on an empty page", session.CurrentId != firstId && view.Ink.Count == 0 && session.Notes.Count == 0 && session.Index.Items.Count == 2);
         check("the one left was saved whole", data.Pages[firstId].Notes.Count(n => !n.IsHint) == answers && data.Pages[firstId].Ink.Count == inkCount);
 
         await session.NewConversationAsync();

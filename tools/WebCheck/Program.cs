@@ -99,10 +99,10 @@ try
     string conversation;
     await using (var b = await FakeBrowser.ConnectAsync(url))
     {
-        Check("opening shows the hint, the page and the conversation list", await b.UntilAsync(l => l.Any(m => m.GetProperty("t").GetString() == "conversations")));
-        var hint = b.Of("note").First();
-        Check("the hint is a note on the first rule", hint.GetProperty("hint").GetBoolean() && hint.GetProperty("y").GetDouble() == 120 && b.Of("place").Any(p => p.GetProperty("id").GetInt32() == hint.GetProperty("id").GetInt32() && p.GetProperty("lines").GetInt32() >= 2));
-        Check("the page comes after the clear and the notes", b.Log.Select(m => m.GetProperty("t").GetString()).ToList() is var order && order.IndexOf("clear") < order.IndexOf("note") && order.IndexOf("note") < order.IndexOf("page"));
+        Check("opening shows the page and the conversation list", await b.UntilAsync(l => l.Any(m => m.GetProperty("t").GetString() == "conversations")));
+        Check("a new page is empty: no notes on it", !b.Of("note").Any());
+        Check("the page comes after the clear", b.Log.Select(m => m.GetProperty("t").GetString()).ToList() is var order && order.IndexOf("clear") >= 0 && order.IndexOf("clear") < order.IndexOf("page"));
+        Check("the open page has no name yet, for the title box", b.Last("conversations")!.Value.GetProperty("name").GetString() == "" && b.Last("conversations")!.Value.GetProperty("auto").GetString() == "");
         conversation = b.Last("conversations")!.Value.GetProperty("current").GetString()!;
         Check("one conversation, open", b.Last("conversations")!.Value.GetProperty("items").GetArrayLength() == 1 && conversation.Length > 0);
 

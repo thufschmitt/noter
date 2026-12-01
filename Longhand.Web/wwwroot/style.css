@@ -110,11 +110,18 @@ body.right #pullTab { left: auto; right: 0; border-left: 1px solid var(--traylin
   #contents { width: min(var(--panel), 86vw); box-shadow: 4px 0 24px rgba(0, 0, 0, .2); }
 }
 /* Where the open page is, in its header: the pages above it can be tapped. */
-#crumbs { position: absolute; top: 40px; left: 70px; right: 170px; z-index: 4; display: flex; align-items: center; flex-wrap: nowrap; overflow: hidden; font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: .08em; text-transform: uppercase; pointer-events: none; white-space: nowrap; }
+#crumbs { position: absolute; top: 14px; left: 70px; right: 170px; z-index: 4; display: flex; align-items: center; flex-wrap: nowrap; overflow: hidden; font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: .08em; text-transform: uppercase; pointer-events: none; white-space: nowrap; }
 #crumbs button { pointer-events: auto; border: 0; padding: 4px 6px; color: var(--muted); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; text-decoration: underline; text-decoration-color: var(--trayline); text-underline-offset: 3px; flex: 0 1 auto; min-width: 2em; overflow: hidden; text-overflow: ellipsis; }
 #crumbs .sep { padding: 0 2px; flex: none; }
 #crumbs .here { padding: 4px 6px; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 3em; }
-body.crumbs #title { visibility: hidden; }
+/* The page's title, typed into the top of the sheet; the automatic one shows grey until one is given. */
+#pageTitle { position: absolute; top: 46px; left: 70px; right: 170px; z-index: 4; height: 48px; padding: 0 6px; font: 30px/48px var(--hand); color: var(--text); background: transparent; border: 0; border-bottom: 1.5px dashed var(--rule); border-radius: 0; outline: none; text-overflow: ellipsis; }
+#pageTitle::placeholder { color: var(--muted); opacity: .75; }
+#pageTitle:hover { border-bottom-color: var(--muted); }
+#pageTitle:focus { border-bottom: 1.5px solid var(--claude); }
+#pageTitle[hidden] { display: none; }
+body.notebook #title { visibility: hidden; }
+body.notebook #date { top: 64px; }
 
 dialog { width: min(94vw, 430px); max-height: 92vh; padding: 18px; border-radius: 12px; border: 1px solid var(--trayline); background: var(--paper); color: var(--text); }
 dialog::backdrop { background: rgba(0, 0, 0, .4); }

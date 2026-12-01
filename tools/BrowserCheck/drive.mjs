@@ -43,7 +43,7 @@ const check = (name, ok) => { results.push(ok); console.log(`${ok ? 'PASS' : 'FA
 await call('Runtime.enable'); await call('Page.enable');
 await call('Emulation.setDeviceMetricsOverride', { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
 await call('Page.navigate', { url: pageUrl });
-check('the hint note appears', await until(`document.querySelector('.note.hint') !== null`));
+check('a new page has no hint, but an empty title box', await until(`typeof conversationState !== 'undefined' && conversationState.current && !document.querySelector('.note') && !document.getElementById('pageTitle').hidden && document.getElementById('pageTitle').value === ''`));
 check('the contents arrive, docked beside the page on a wide window', await until(`conversationState.outline.length === 1 && !document.getElementById('contents').hidden && document.body.classList.contains('docked') && document.getElementById('scroller').getBoundingClientRect().left >= 299`));
 await sleep(500);
 await shot('1-empty');
@@ -168,7 +168,13 @@ await shot('5-reloaded');
 await sleep(300);
 await shot('6-contents');
 await evaluate(`document.getElementById('newConversation').click()`);
-check('a new conversation shows the hint again', await until(`document.querySelectorAll('.note:not(.hint)').length === 0 && document.querySelector('.note.hint') !== null`));
+check('a new page is empty, its title box too', await until(`document.querySelectorAll('.note').length === 0 && document.getElementById('pageTitle').value === '' && document.getElementById('pageTitle').placeholder === 'Title'`));
+// Name it in the title box: the contents follow.
+await evaluate(`document.getElementById('pageTitle').focus()`);
+await call('Input.insertText', { text: 'Geography' });
+await key('Enter', 'Enter', 13);
+check('a title typed at the top names the page in the contents', await until(`conversationState.name === 'Geography' && [...document.querySelectorAll('#conversationList .entry.current .t')].some(t => t.textContent === 'Geography') && document.activeElement !== document.getElementById('pageTitle')`));
+await shot('6b-titled');
 // Type a note with the real keyboard path: the bar opens, text goes in, Enter sends.
 await evaluate(`document.getElementById('keyboard').click()`);
 check('the typing bar opens with the box focused', await evaluate(`!document.getElementById('typebar').hidden && document.activeElement === document.getElementById('typeInput')`));
@@ -177,7 +183,7 @@ await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Ent
 await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
 check('Enter sends it and empties the box', await until(`document.getElementById('typeInput').value === ''`));
 check('the typed note appears in the user\'s ink', await until(`[...document.querySelectorAll('.note.typed')].some(n => n.textContent === 'What is the capital of France?')`));
-check('the hint is gone and the typed note is on the first rule', await evaluate(`!document.querySelector('.note.hint') && parseFloat(document.querySelector('.note.typed').style.top) === 123`));
+check('the typed note is on the first rule', await evaluate(`parseFloat(document.querySelector('.note.typed').style.top) === 123`));
 check('and Claude answers below it', await until(`[...document.querySelectorAll('.note:not(.hint):not(.typed)')].some(n => n.textContent.includes('Here is a sketch'))`, 20000));
 await sleep(800);
 await shot('6b-typed');

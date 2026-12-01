@@ -45,7 +45,11 @@
                 <Canvas x:Name="EditLayer" />
                 <!-- Where the open page sits among the others, in its header; the pages above it can be tapped (built in code). -->
                 <StackPanel x:Name="Crumbs" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Top"
-                            Margin="68,38,200,0" Visibility="Collapsed" />
+                            Margin="68,8,200,0" Visibility="Collapsed" />
+                <!-- The page's title, typed at its top; the automatic one shows grey until one is given (wired in code). -->
+                <TextBox x:Name="TitleBox" VerticalAlignment="Top" Margin="68,44,180,0" Height="50" MaxLength="80" FontSize="30"
+                         Padding="6,4,6,0" BorderThickness="0,0,0,1.5" Background="Transparent" PlaceholderText="Title"
+                         AutomationProperties.Name="The page's title" Visibility="Collapsed" />
             </Grid>
         </ScrollViewer>
 

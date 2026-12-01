@@ -1074,8 +1074,10 @@ public sealed class PageSession
         if (_index.Find(id) is { Model: null }) _index.SetModel(id, _data.DefaultModel);
 
         var saved = await _data.LoadPageAsync(id);
+        // A new page starts empty: its title box at the top says what it is for. (Pages saved before kept the old written hint;
+        // it is left out.)
         if (saved is { Count: > 0 })
-            foreach (var n in saved)
+            foreach (var n in saved.Where(n => !n.IsHint))
             {
                 var note = await AddNoteAsync(n.Y, n.Text, n.IsHint, done: true, typed: n.Typed);
                 note.Heard = n.Heard;
@@ -1086,8 +1088,6 @@ public sealed class PageSession
                         note.Drawings[e.Drawing].Edits[e.Id] = new Layout.EditEntry { Parent = e.Parent, Position = e.Position, Rot = e.Rot, Deleted = e.Deleted, Label = e.Label ?? "", Start = e.Start, End = e.End };
                 await LayoutAsync(note);
             }
-        else if (_view.Strokes().Count == 0)
-            await AddNoteAsync(Top, HintText, isHint: true, done: true);
 
         // Writing below the last reply hasn't been answered yet (this survives a restart or a switch away).
         double answered = _notes.Where(n => !n.IsHint).Select(n => n.Y + n.Covered).DefaultIfEmpty(0).Max();

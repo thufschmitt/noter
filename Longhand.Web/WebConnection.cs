@@ -503,7 +503,10 @@ public sealed class WebConnection : IPageView, IPageData, IDayData
             // The contents as rows to show, in order, and the archive the same way; the path of the open page for its header.
             ("outline", Rows(index, archived: false)),
             ("archive", Rows(index, archived: true)),
-            ("path", index.Path(index.CurrentId).Select(c => new { id = c.Id, title = c.Title })));
+            ("path", index.Path(index.CurrentId).Select(c => new { id = c.Id, title = c.Title })),
+            // The open page's own name, for the title box at its top (empty when none was given), and the automatic one shown in its place.
+            ("name", index.Find(index.CurrentId)?.CustomTitle ?? ""),
+            ("auto", index.Find(index.CurrentId)?.AutoTitle ?? ""));
     }
 
     static IEnumerable<object> Rows(ConversationIndex index, bool archived) =>
