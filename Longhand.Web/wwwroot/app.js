@@ -850,7 +850,7 @@ const handlers = {
   },
   conversations(m) {
     conversationState = m;
-    if (!$('flyout').hidden) renderConversations();
+    renderConversations();
   },
   dev() { devMode = true; },
   reload() { location.reload(); },
@@ -1044,10 +1044,13 @@ document.addEventListener('keydown', e => {
   else if (calendarMode && !selection && e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); send({ t: 'day', delta: e.key === 'ArrowLeft' ? -1 : 1 }); }
 });
 
-// ---------- conversations ----------
+// ---------- the contents (conversations) ----------
 
-let conversationState = { current: null, items: [] }, armedDelete = null, renaming = null, showArchived = false;
+// Every page of the notebook is a conversation. The server sends them as rows in order with how deep each sits (outline), the
+// archived ones the same way (archive), and the path down to the open page.
+let conversationState = { current: null, items: [], outline: [], archive: [], path: [] }, armedDelete = null, renaming = null, showArchived = false;
 
+const icon = d => `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`;
 const archiveIcon = '<svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4"/></svg>';
 const unarchiveIcon = '<svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M12 18v-6M9 15l3-3 3 3"/></svg>';
 
@@ -1058,76 +1061,118 @@ function when(iso) {
     : d.toLocaleDateString([], { day: 'numeric', month: 'short' });
 }
 
-function closeFlyout() { $('flyout').hidden = true; }
+// Docked beside the page when the window is wide enough; otherwise over it, folded again once a page is picked.
+const wide = matchMedia('(min-width: 900px)');
+const remembered = () => { try { return localStorage.getItem('longhand.contents'); } catch { return null; } };
+let contentsOpen = !calendarMode && wide.matches && remembered() !== 'folded';
 
-// The flyout shows the main list, or (one tap away, at its foot) the archived conversations. Archiving keeps a conversation; only
-// from the archive can one be deleted for good.
+function showContents(open, remember = true) {
+  contentsOpen = open && !calendarMode;
+  if (remember && wide.matches) { try { localStorage.setItem('longhand.contents', contentsOpen ? 'open' : 'folded'); } catch { } }
+  if (!contentsOpen) { armedDelete = renaming = null; showArchived = false; }
+  placeContents();
+  if (contentsOpen) renderConversations();
+}
+
+function placeContents() {
+  const docked = contentsOpen && wide.matches;
+  $('contents').hidden = !contentsOpen;
+  $('pullTab').hidden = contentsOpen || calendarMode;
+  $('scrim').hidden = !contentsOpen || wide.matches;
+  $('conversations').classList.toggle('on', contentsOpen);
+  if (document.body.classList.contains('docked') !== docked) {
+    document.body.classList.toggle('docked', docked);
+    if (layout()) send({ t: 'width', width: sheetWidth });
+  }
+}
+
+function openPage(id) {
+  if (!wide.matches) showContents(false, false);
+  send({ t: 'open', id });
+}
+
 function renderConversations() {
+  renderCrumbs();
+  if (!contentsOpen) return;
   const list = $('conversationList');
   list.textContent = '';
-  const archived = conversationState.items.filter(c => c.archived);
-  if (showArchived && archived.length === 0) showArchived = false;
+  if (showArchived && conversationState.archive.length === 0) showArchived = false;
+  $('contentsTitle').textContent = showArchived ? 'ARCHIVED' : 'CONTENTS';
+  $('archiveBack').hidden = !showArchived;
   $('newConversation').hidden = showArchived;
-  if (showArchived) {
-    const back = document.createElement('button');
-    back.className = 'row section';
-    back.innerHTML = '<svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>Archived conversations';
-    back.title = 'Back to the conversations';
-    back.onclick = () => { showArchived = false; armedDelete = renaming = null; renderConversations(); };
-    list.append(back);
+  const rows = showArchived ? conversationState.archive : conversationState.outline;
+  for (const c of rows) list.append(entry(c));
+  const archivedRoots = conversationState.archive.filter(c => c.depth === 0).length;
+  $('archivedToggle').hidden = showArchived || archivedRoots === 0;
+  $('archivedToggle').textContent = `Archived (${archivedRoots})`;
+}
+
+function entry(c) {
+  const row = document.createElement('div');
+  row.className = 'entry' + (c.id === conversationState.current ? ' current' : '') + (armedDelete === c.id ? ' armed' : '');
+  row.style.setProperty('--depth', c.depth);
+  row.dataset.id = c.id;
+  row.dataset.depth = c.depth;
+  row.setAttribute('role', 'treeitem');
+  if (c.kids > 0) row.setAttribute('aria-expanded', String(!c.collapsed));
+
+  const fold = button('', c.collapsed ? 'Show the pages under it' : 'Fold the pages under it', () => send({ t: 'fold', id: c.id, collapsed: !c.collapsed }));
+  fold.className = 'fold' + (c.collapsed ? ' closed' : '');
+  fold.innerHTML = icon('m6 9 6 6 6-6');
+  fold.disabled = c.kids === 0;
+  row.append(fold);
+
+  if (renaming === c.id) {
+    const input = document.createElement('input');
+    input.value = c.title; input.maxLength = 80; input.placeholder = 'Name (empty for the automatic one)';
+    const commit = () => { if (renaming !== c.id) return; renaming = null; send({ t: 'rename', id: c.id, name: input.value }); renderConversations(); };
+    input.onkeydown = e => {
+      if (e.key === 'Enter') commit();
+      else if (e.key === 'Escape') { renaming = null; renderConversations(); }
+    };
+    input.onblur = commit;
+    row.append(input);
+    setTimeout(() => { input.focus(); input.select(); });
+    return row;
   }
-  for (const c of conversationState.items) {
-    if (!!c.archived !== showArchived) continue;
-    const line = document.createElement('div');
-    line.className = 'line' + (c.id === conversationState.current ? ' current' : '');
-    if (renaming === c.id) {
-      const input = document.createElement('input');
-      input.value = c.title; input.maxLength = 80; input.placeholder = 'Name';
-      const commit = () => { send({ t: 'rename', id: c.id, name: input.value }); renaming = null; renderConversations(); };
-      input.onkeydown = e => {
-        if (e.key === 'Enter') commit();
-        else if (e.key === 'Escape') { renaming = null; renderConversations(); }
-      };
-      const ok = button('✓', 'Save the name (an empty name goes back to the automatic one)', commit);
-      line.append(input, ok);
-      list.append(line);
-      setTimeout(() => { input.focus(); input.select(); });
-      continue;
-    }
-    const open = document.createElement('button');
-    open.className = 'open';
-    open.innerHTML = '<b></b><small></small>';
-    open.firstChild.textContent = c.title;
-    open.lastChild.textContent = (c.id === conversationState.current ? 'Open now · ' : '') + when(c.updated);
-    open.onclick = () => { closeFlyout(); send({ t: 'open', id: c.id }); };
-    const rename = button('✎', 'Rename', () => { renaming = c.id; armedDelete = null; renderConversations(); });
-    if (!c.archived) {
-      const archive = button('', 'Archive (it stays under Archived)', () => { armedDelete = null; send({ t: 'archive', id: c.id, archived: true }); });
-      archive.innerHTML = archiveIcon;
-      archive.className = 'archive';
-      line.append(open, rename, archive);
-    } else {
-      const restore = button('', 'Back to the conversations', () => { armedDelete = null; send({ t: 'archive', id: c.id, archived: false }); });
-      restore.innerHTML = unarchiveIcon;
-      restore.className = 'unarchive';
-      const armed = armedDelete === c.id;
-      const del = button(armed ? 'Delete?' : '🗑', armed ? 'Tap again to delete this conversation for good' : 'Delete', () => {
-        if (!armed) { armedDelete = c.id; renderConversations(); return; }
-        armedDelete = null;
-        send({ t: 'delete', id: c.id });
-      });
-      line.append(open, rename, restore, del);
-    }
-    list.append(line);
+
+  const open = document.createElement('button');
+  open.className = 'open';
+  open.innerHTML = '<span class="t"></span>';
+  open.firstChild.textContent = c.title;
+  open.title = c.title;
+  open.onclick = () => { if (dragJustEnded) return; armedDelete = null; openPage(c.id); };
+  row.append(open);
+
+  const meta = document.createElement('span');
+  meta.className = 'when';
+  meta.textContent = c.collapsed && c.kids > 0 ? `${c.kids} more` : when(c.updated);
+  row.append(meta);
+
+  const acts = document.createElement('span');
+  acts.className = 'acts';
+  const act = (svg, title, onclick) => { const b = button('', title, onclick); b.innerHTML = svg; return b; };
+  const rename = act(icon('M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z'), 'Rename', () => { renaming = c.id; armedDelete = null; renderConversations(); });
+  if (!showArchived) {
+    acts.append(
+      act(icon('M12 5v14M5 12h14'), 'A new page under this one', () => { if (!wide.matches) showContents(false, false); send({ t: 'new', parent: c.id }); }),
+      rename,
+      act(archiveIcon, c.kids > 0 ? 'Archive, with the pages under it' : 'Archive (it stays under Archived)', () => { armedDelete = null; send({ t: 'archive', id: c.id, archived: true }); }));
+  } else {
+    const armed = armedDelete === c.id;
+    const del = button(armed ? 'Delete?' : '', armed ? 'Tap again to delete this page for good' + (c.kids ? ', with the pages under it' : '') : 'Delete for good', () => {
+      if (!armed) { armedDelete = c.id; renderConversations(); return; }
+      armedDelete = null;
+      send({ t: 'delete', id: c.id });
+    });
+    if (armed) del.className = 'armed';
+    else del.innerHTML = icon('M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6');
+    // Only a page archived itself comes back; one under it goes with it.
+    if (c.depth === 0) acts.append(act(unarchiveIcon, 'Back to the contents', () => { armedDelete = null; send({ t: 'archive', id: c.id, archived: false }); }));
+    acts.append(rename, del);
   }
-  if (!showArchived && archived.length > 0) {
-    const more = document.createElement('button');
-    more.className = 'row section archived';
-    more.innerHTML = archiveIcon + '<span></span><svg viewBox="0 0 24 24" class="chevron"><path d="M9 18l6-6-6-6"/></svg>';
-    more.querySelector('span').textContent = `Archived (${archived.length})`;
-    more.onclick = () => { showArchived = true; armedDelete = renaming = null; renderConversations(); };
-    list.append(more);
-  }
+  row.append(acts);
+  return row;
 }
 
 function button(label, title, onclick) {
@@ -1136,14 +1181,106 @@ function button(label, title, onclick) {
   return b;
 }
 
-$('conversations').onclick = e => {
-  e.stopPropagation();
-  const flyout = $('flyout');
-  flyout.hidden = !flyout.hidden;
-  if (!flyout.hidden) { armedDelete = renaming = null; showArchived = false; renderConversations(); }
-};
-$('newConversation').onclick = () => { closeFlyout(); send({ t: 'new' }); };
-document.addEventListener('pointerdown', e => { if (!e.target.closest('#flyout, #conversations')) closeFlyout(); });
+// The header of the page says where it is; the pages above it can be tapped.
+function renderCrumbs() {
+  if (calendarMode) return;
+  const crumbs = $('crumbs'), path = conversationState.path || [];
+  crumbs.textContent = '';
+  const nested = path.length > 1;
+  crumbs.hidden = !nested;
+  document.body.classList.toggle('crumbs', nested);
+  if (!nested) return;
+  path.forEach((p, i) => {
+    if (i > 0) { const sep = document.createElement('span'); sep.className = 'sep'; sep.textContent = '›'; crumbs.append(sep); }
+    if (i < path.length - 1) crumbs.append(button(p.title, 'Open ' + p.title, () => openPage(p.id)));
+    else { const here = document.createElement('span'); here.className = 'here'; here.textContent = p.title; crumbs.append(here); }
+  });
+}
+
+// Dragging a page in the contents: onto the top or bottom of another to go before or after it, onto its middle to go under it,
+// below the last to go to the end. A mouse or pen drags at once; a finger after holding still a moment (otherwise it scrolls).
+let drag = null, dragJustEnded = false;
+$('conversationList').addEventListener('pointerdown', e => {
+  const row = e.target.closest('.entry');
+  if (!row || showArchived || !e.target.closest('.open') || e.button > 0) return;
+  drag = { id: row.dataset.id, row, x: e.clientX, y: e.clientY, pointer: e.pointerId, live: false, touch: e.pointerType === 'touch' };
+  if (drag.touch) drag.timer = setTimeout(() => { if (drag && !drag.live) startDrag(); }, 450);
+});
+function startDrag() {
+  drag.live = true;
+  try { $('conversationList').setPointerCapture(drag.pointer); } catch { }
+  // The page and everything under it move together, so none of those can be where it lands.
+  const rows = [...$('conversationList').querySelectorAll('.entry')], from = rows.indexOf(drag.row), depth = +drag.row.dataset.depth;
+  drag.inside = new Set([drag.id]);
+  for (let i = from + 1; i < rows.length && +rows[i].dataset.depth > depth; i++) drag.inside.add(rows[i].dataset.id);
+  for (const r of rows) if (drag.inside.has(r.dataset.id)) r.classList.add('dragging');
+}
+function clearDrop() {
+  for (const r of document.querySelectorAll('.drop-before, .drop-after, .drop-inside')) r.classList.remove('drop-before', 'drop-after', 'drop-inside');
+  $('conversationList').classList.remove('drop-end');
+}
+$('conversationList').addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.pointer) return;
+  const moved = Math.hypot(e.clientX - drag.x, e.clientY - drag.y);
+  if (!drag.live) {
+    if (drag.touch) { if (moved > 8) { clearTimeout(drag.timer); drag = null; } return; }
+    if (moved < 6) return;
+    startDrag();
+  }
+  e.preventDefault();
+  clearDrop();
+  drag.target = undefined;
+  const under = document.elementFromPoint(e.clientX, e.clientY);
+  const row = under?.closest?.('.entry');
+  if (row && row.dataset.id && !drag.inside.has(row.dataset.id)) {
+    const r = row.getBoundingClientRect(), f = (e.clientY - r.top) / r.height;
+    const place = f < .28 ? 'before' : f > .72 ? 'after' : 'inside';
+    row.classList.add('drop-' + place);
+    drag.target = { target: row.dataset.id, place };
+  } else if (under && (under === $('conversationList') || under.closest('#newConversation'))) {
+    $('conversationList').classList.add('drop-end');
+    drag.target = { target: null, place: 'inside' };
+  }
+  // Near the top or bottom of the list, it scrolls.
+  const box = $('conversationList').getBoundingClientRect();
+  if (e.clientY < box.top + 24) $('conversationList').scrollTop -= 8;
+  else if (e.clientY > box.bottom - 24) $('conversationList').scrollTop += 8;
+});
+function endDrag(e, drop) {
+  if (!drag || e.pointerId !== drag.pointer) return;
+  clearTimeout(drag.timer);
+  const was = drag;
+  drag = null;
+  clearDrop();
+  if (!was.live) return;
+  for (const r of document.querySelectorAll('.entry.dragging')) r.classList.remove('dragging');
+  dragJustEnded = true;
+  setTimeout(() => { dragJustEnded = false; });
+  if (drop && was.target) send({ t: 'move', id: was.id, target: was.target.target, place: was.target.place });
+}
+$('conversationList').addEventListener('pointerup', e => endDrag(e, true));
+$('conversationList').addEventListener('pointercancel', e => endDrag(e, false));
+// Once a finger has picked a page up, moving it drags instead of scrolling the list.
+$('conversationList').addEventListener('touchmove', e => { if (drag?.live) e.preventDefault(); }, { passive: false });
+// A held finger shouldn't bring up the browser's menu.
+$('conversationList').addEventListener('contextmenu', e => { if (e.target.closest('.entry')) e.preventDefault(); });
+
+$('conversations').onclick = () => showContents(!contentsOpen);
+$('pullTab').onclick = () => showContents(true);
+$('foldContents').onclick = () => showContents(false);
+$('scrim').onclick = () => showContents(false, false);
+$('archivedToggle').onclick = () => { showArchived = true; armedDelete = renaming = null; renderConversations(); };
+$('archiveBack').onclick = () => { showArchived = false; armedDelete = renaming = null; renderConversations(); };
+$('newConversation').onclick = () => { if (!wide.matches) showContents(false, false); send({ t: 'new' }); };
+wide.addEventListener('change', () => {
+  // Going narrow puts the contents away (it would cover the page); going wide brings back what was chosen there.
+  contentsOpen = !calendarMode && (wide.matches ? remembered() !== 'folded' : false);
+  placeContents();
+  if (contentsOpen) renderConversations();
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && contentsOpen && !wide.matches && !e.target.closest?.('input, textarea, dialog')) showContents(false, false);
+});
 
 // ---------- settings and symbols ----------
 
@@ -1711,6 +1848,7 @@ if (calendarMode) {
   $('date').hidden = true;
   $('daybar').hidden = false;
   $('conversations').hidden = $('keyboard').hidden = true;
+  $('pullTab').hidden = $('contents').hidden = true;
   $('askLabel').textContent = 'Add';
   $('ask').title = 'Add the events drawn on the day (Ctrl+Enter)';
   $('dayPrev').onclick = () => send({ t: 'day', delta: -1 });
@@ -1734,5 +1872,6 @@ addEventListener('resize', () => {
   resizeTimer = setTimeout(() => { if (layout()) send({ t: 'width', width: sheetWidth }); }, 150);
 });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { colorDrawings(); redraw(); });
+placeContents();
 layout();
 connect();

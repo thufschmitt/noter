@@ -52,7 +52,7 @@ var t0 = new DateTimeOffset(2026, 11, 10, 9, 0, 0, TimeSpan.Zero);
 var index = new ConversationIndex();
 var oldest = index.Create(t0);
 var blankOne = index.Create(t0.AddMinutes(5));
-Check("a new conversation is open and blank", index.CurrentId == blankOne.Id && blankOne.Blank && blankOne.Title == "New conversation");
+Check("a new conversation is open and blank", index.CurrentId == blankOne.Id && blankOne.Blank && blankOne.Title == "New page");
 index.Touch(oldest.Id, t0.AddMinutes(10), blank: false);
 Check("the list is newest oldest", index.Newest().First().Id == oldest.Id);
 
@@ -107,6 +107,47 @@ Check("the list survives saving and loading", restored.Items.Count == 1 && resto
 Check("a damaged file gives an empty list", ConversationIndex.Parse("{ not json").Items.Count == 0 && ConversationIndex.Parse(null).CurrentId is null);
 var dangling = ConversationIndex.Parse($$"""{"Items":[{"Id":"a","AutoTitle":"A","CustomTitle":"","Updated":"2026-11-10T09:00:00+00:00","Blank":false}],"CurrentId":"gone"}""");
 Check("an open conversation that no longer exists falls back to the newest", dangling.CurrentId == "a");
+
+// Notes inside notes: the contents, moving, folding, and what archiving and deleting take with them.
+var tree = new ConversationIndex();
+var work = tree.Create(t0); tree.Rename(work.Id, "Work");
+var garden = tree.Create(t0); tree.Rename(garden.Id, "Garden");
+var plan = tree.Create(t0, parentId: work.Id);
+var hiring = tree.Create(t0, parentId: plan.Id);
+var roadmap = tree.Create(t0, parentId: plan.Id);
+var oneOnOne = tree.Create(t0, parentId: work.Id);
+string Shape(ConversationIndex ix, bool archived = false) => string.Join(" ", ix.Outline(archived).Select(r => r.Depth + (r.Note.CustomTitle.Length > 0 ? r.Note.CustomTitle : r.Note.Id[..4])));
+Check("the contents nest sub-notes under their note, in order", tree.Outline(false).Select(r => (r.Note.Id, r.Depth)).SequenceEqual(new[] { (work.Id, 0), (plan.Id, 1), (hiring.Id, 2), (roadmap.Id, 2), (oneOnOne.Id, 1), (garden.Id, 0) }));
+Check("the path goes from the top down to the note", tree.Path(hiring.Id).Select(c => c.Id).SequenceEqual(new[] { work.Id, plan.Id, hiring.Id }));
+var sibling = tree.Create(t0, afterId: hiring.Id);
+Check("a new page after another is its next sibling", tree.Children(plan.Id).Select(c => c.Id).SequenceEqual(new[] { hiring.Id, sibling.Id, roadmap.Id }) && tree.CurrentId == sibling.Id);
+tree.Delete(sibling.Id);
+Check("a note can't move inside itself or below itself", !tree.Move(work.Id, hiring.Id, ConversationIndex.Place.Inside) && !tree.Move(work.Id, work.Id, ConversationIndex.Place.Before));
+Check("moving before a note makes it that note's sibling", tree.Move(roadmap.Id, hiring.Id, ConversationIndex.Place.Before) && tree.Children(plan.Id).Select(c => c.Id).SequenceEqual(new[] { roadmap.Id, hiring.Id }));
+Check("moving after a note goes after its sub-notes", tree.Move(garden.Id, plan.Id, ConversationIndex.Place.After) && tree.Children(work.Id).Select(c => c.Id).SequenceEqual(new[] { plan.Id, garden.Id, oneOnOne.Id }));
+Check("moving inside makes it the last sub-note, sub-notes and all", tree.Move(plan.Id, garden.Id, ConversationIndex.Place.Inside) && tree.Path(hiring.Id).Select(c => c.Id).SequenceEqual(new[] { work.Id, garden.Id, plan.Id, hiring.Id }));
+Check("moving to no target goes to the end of the top level", tree.Move(garden.Id, null, ConversationIndex.Place.Inside) && tree.Children(null).Last().Id == garden.Id && tree.Find(garden.Id)!.ParentId is null);
+tree.SetCollapsed(garden.Id, true);
+Check("a folded note hides its sub-notes in the contents", !tree.Outline(false).Any(r => r.Note.Id == plan.Id) && tree.Outline(false, all: true).Any(r => r.Note.Id == plan.Id));
+tree.Create(t0, parentId: garden.Id);
+Check("a new sub-note unfolds its note", !tree.Find(garden.Id)!.Collapsed);
+tree.Delete(tree.CurrentId!);
+Check("nesting and folding survive saving and loading", Shape(ConversationIndex.Parse(tree.ToJson())) == Shape(tree));
+foreach (var c in tree.Items.ToList()) tree.Touch(c.Id, t0, blank: false);
+var blankHeading = tree.Create(t0, parentId: null);
+var blankChild = tree.Create(t0, parentId: blankHeading.Id);
+tree.Touch(blankChild.Id, t0, blank: false);
+var renamedBlank = tree.Create(t0); tree.Rename(renamedBlank.Id, "Ideas");
+Check("a blank note that holds others, or was named, is not cleaned up", tree.RemoveBlank(keepId: null).Count == 0 && tree.Find(blankHeading.Id) is not null && tree.Find(renamedBlank.Id) is not null);
+tree.CurrentId = hiring.Id;
+Check("archiving a note above the open one moves on to a note outside it", tree.NextAfterArchiving(garden.Id) is { } nextOne && !tree.Subtree(garden.Id).Any(c => c.Id == nextOne));
+tree.SetArchived(garden.Id, true);
+Check("a note's sub-notes are archived with it", tree.IsArchived(tree.Find(hiring.Id)!) && !tree.Active().Any(c => c.Id == hiring.Id) && tree.Outline(archived: true).First().Note.Id == garden.Id && tree.Outline(archived: true).Any(r => r.Note.Id == hiring.Id && r.Depth == 2));
+tree.SetArchived(garden.Id, false);
+tree.Delete(garden.Id, out var deletedTree);
+Check("deleting a note deletes what is under it", deletedTree.Count == 4 && tree.Find(hiring.Id) is null && tree.CurrentId is not null && tree.Find(tree.CurrentId) is not null);
+var loop = ConversationIndex.Parse("""{"Items":[{"Id":"a","AutoTitle":"A","CustomTitle":"","Updated":"2026-11-10T09:00:00+00:00","Blank":false,"ParentId":"b"},{"Id":"b","AutoTitle":"B","CustomTitle":"","Updated":"2026-11-10T09:00:00+00:00","Blank":false,"ParentId":"a"},{"Id":"c","AutoTitle":"C","CustomTitle":"","Updated":"2026-11-10T09:00:00+00:00","Blank":false,"ParentId":"gone"}],"CurrentId":"a"}""");
+Check("a damaged tree (a loop, a missing parent) still shows every note", loop.Outline(false).Count == 3);
 
 
 // MCP sign-in against a small in-process fake of an OAuth-protected server.

@@ -1144,17 +1144,46 @@ public sealed class PageSession
         await SaveIndexAsync();
     }
 
-    public async Task NewConversationAsync()
+    /// <summary>
+    /// Starts a new page: the last one under <paramref name="parentId"/> (the top level when null), or right after
+    /// <paramref name="afterId"/> as its sibling.
+    /// </summary>
+    public async Task NewConversationAsync(string? parentId = null, string? afterId = null)
     {
-        // An empty page already is a fresh conversation.
-        if (IsBlankNow) return;
+        if (_index.Find(parentId) is null) parentId = null;
+        if (_index.Find(afterId) is null) afterId = null;
+        // An empty page already is a fresh conversation: it only moves to where the new one was asked for. (A sub-note of the
+        // empty page itself is a real new one, and makes the empty page a heading.)
+        if (IsBlankNow && _index.Find(_currentId) is { } blank && parentId != blank.Id)
+        {
+            if (afterId == blank.Id) return;
+            if (afterId is not null) _index.Move(blank.Id, afterId, ConversationIndex.Place.After);
+            else if (parentId is not null) _index.Move(blank.Id, parentId, ConversationIndex.Place.Inside);
+            else _index.Move(blank.Id, null, ConversationIndex.Place.Inside);
+            await SaveIndexAsync();
+            return;
+        }
         await SwitchAsync(async () =>
         {
-            await DropBlankAsync(keepId: null);
-            var created = _index.Create(DateTimeOffset.UtcNow, _data.DefaultModel);
+            var created = _index.Create(DateTimeOffset.UtcNow, _data.DefaultModel, parentId, afterId);
+            await DropBlankAsync(keepId: created.Id);
             await ShowConversationAsync(created.Id);
             await SaveIndexAsync();
         });
+    }
+
+    /// <summary>Moves a note, with its sub-notes, next to another (or to the end of the top level when the target is null).</summary>
+    public async Task MoveConversationAsync(string id, string? targetId, ConversationIndex.Place place)
+    {
+        if (_index.Move(id, targetId, place)) await SaveIndexAsync();
+    }
+
+    /// <summary>Folds or unfolds a note's sub-notes in the contents.</summary>
+    public async Task SetCollapsedAsync(string id, bool collapsed)
+    {
+        if (_index.Find(id) is null) return;
+        _index.SetCollapsed(id, collapsed);
+        await SaveIndexAsync();
     }
 
     public async Task OpenConversationAsync(string id)
@@ -1168,19 +1197,20 @@ public sealed class PageSession
         });
     }
 
+    /// <summary>Deletes a note for good, with everything under it.</summary>
     public async Task DeleteConversationAsync(string id)
     {
-        if (id != _currentId)
+        if (!_index.Subtree(id).Any(c => c.Id == _currentId))
         {
-            _index.Delete(id);
-            await _data.DeletePageAsync(id);
+            _index.Delete(id, out var removed);
+            foreach (var gone in removed) await _data.DeletePageAsync(gone);
             await SaveIndexAsync();
             return;
         }
         await SwitchAsync(async () =>
         {
-            var next = _index.Delete(id);
-            await _data.DeletePageAsync(id);
+            var next = _index.Delete(id, out var removed);
+            foreach (var gone in removed) await _data.DeletePageAsync(gone);
             _dirty = false; // what was just deleted must not be saved again
             _currentId = "";
             await ShowConversationAsync(next ?? _index.Create(DateTimeOffset.UtcNow, _data.DefaultModel).Id);
@@ -1190,18 +1220,19 @@ public sealed class PageSession
 
     /// <summary>
     /// Moves a conversation to the archive, or back. Archiving the open one opens the newest left in the main list (or a new one),
-    /// so the page shown is always one from the main list unless an archived one is opened on purpose.
+    /// so the page shown is always one from the main list unless an archived one is opened on purpose. Sub-notes go with their note,
+    /// so archiving a note above the open one does the same.
     /// </summary>
     public async Task ArchiveConversationAsync(string id, bool archived)
     {
         if (_index.Find(id) is null) return;
-        if (!archived || id != _currentId)
+        if (!archived || !_index.Subtree(id).Any(c => c.Id == _currentId) || _index.IsArchived(_index.Find(id)!))
         {
             _index.SetArchived(id, archived);
             await SaveIndexAsync();
             return;
         }
-        if (IsBlankNow)
+        if (IsBlankNow && id == _currentId && !_index.Children(id).Any())
         {
             // Nothing to keep: archiving an empty page is just starting afresh.
             await DeleteConversationAsync(id);

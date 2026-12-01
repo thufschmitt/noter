@@ -252,7 +252,21 @@ public sealed class WebConnection : IPageView, IPageData, IDayData
                 break;
             case "new":
                 if (_session.IsCalendarDay) break;
-                await _session.NewConversationAsync();
+                // { parent } for the last page under a note, { after } for the page after one; nothing for the end of the top level.
+                await _session.NewConversationAsync(Str(m, "parent"), Str(m, "after"));
+                break;
+            case "move":
+                // A page dragged in the contents: { id, target, place: "before" | "after" | "inside" }; no target is the end of the top.
+                if (Str(m, "id") is { } moving && _session.Index.Find(moving) is not null)
+                    await _session.MoveConversationAsync(moving, Str(m, "target"), Str(m, "place") switch
+                    {
+                        "before" => ConversationIndex.Place.Before,
+                        "after" => ConversationIndex.Place.After,
+                        _ => ConversationIndex.Place.Inside,
+                    });
+                break;
+            case "fold":
+                if (Str(m, "id") is { } fold) await _session.SetCollapsedAsync(fold, m.TryGetProperty("collapsed", out var f) && f.ValueKind == JsonValueKind.True);
                 break;
             case "open":
                 if (Str(m, "id") is { } open) await _session.OpenConversationAsync(open);
@@ -485,8 +499,19 @@ public sealed class WebConnection : IPageView, IPageData, IDayData
         Send("conversations",
             ("current", index.CurrentId),
             ("model", ModelChoice.Resolve(index.Find(index.CurrentId)?.Model ?? _store.Model)),
-            ("items", index.Newest().Select(c => new { id = c.Id, title = c.Title, updated = c.Updated, archived = c.Archived })));
+            ("items", index.Newest().Select(c => new { id = c.Id, title = c.Title, updated = c.Updated, archived = index.IsArchived(c), parent = c.ParentId })),
+            // The contents as rows to show, in order, and the archive the same way; the path of the open page for its header.
+            ("outline", Rows(index, archived: false)),
+            ("archive", Rows(index, archived: true)),
+            ("path", index.Path(index.CurrentId).Select(c => new { id = c.Id, title = c.Title })));
     }
+
+    static IEnumerable<object> Rows(ConversationIndex index, bool archived) =>
+        index.Outline(archived).Select(r => new
+        {
+            id = r.Note.Id, title = r.Note.Title, updated = r.Note.Updated, depth = r.Depth, collapsed = r.Note.Collapsed,
+            kids = index.Children(r.Note.Id).Count(c => archived || !c.Archived),
+        });
 
     public async Task<List<SavedNote>?> LoadPageAsync(string id)
     {

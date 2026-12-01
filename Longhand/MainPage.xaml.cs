@@ -12,6 +12,7 @@ using Windows.UI.Core;
 using Windows.UI.Input.Inking;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Automation;
 using Windows.UI.Xaml.Input;
 using Windows.UI.Xaml.Media;
 using Windows.UI.Xaml.Media.Imaging;
@@ -38,6 +39,7 @@ public sealed partial class MainPage : Page, IPageView
 
     /// <summary>The page itself: what is on it, asking, saving, conversations. This class is its screen.</summary>
     readonly PageSession _session;
+    readonly WindowsPageData _data;
     readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(4) };
     double _sheetWidth = 800, _rulesDrawnTo, _rulesWidth;
 
@@ -52,7 +54,8 @@ public sealed partial class MainPage : Page, IPageView
     public MainPage()
     {
         InitializeComponent();
-        _session = new PageSession(this, new WindowsPageData(() => Ink.InkPresenter.StrokeContainer, _oauth, _nextcloud), calendarDay: AppKind.IsCalendar);
+        _data = new WindowsPageData(() => Ink.InkPresenter.StrokeContainer, _oauth, _nextcloud);
+        _session = new PageSession(this, _data, calendarDay: AppKind.IsCalendar);
 
         var presenter = Ink.InkPresenter;
         presenter.InputDeviceTypes = CoreInputDeviceTypes.Pen | CoreInputDeviceTypes.Mouse;
@@ -72,7 +75,7 @@ public sealed partial class MainPage : Page, IPageView
 
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); ToastBox.Visibility = Visibility.Collapsed; };
         if (AppKind.IsCalendar) SetUpCalendar();
-        else BuildConversationsFlyout();
+        else BuildContents();
 
         var newConversation = new Windows.UI.Xaml.Input.KeyboardAccelerator
         {
@@ -82,7 +85,8 @@ public sealed partial class MainPage : Page, IPageView
         newConversation.Invoked += (_, args) => Guard(async () =>
         {
             args.Handled = true;
-            if (!AppKind.IsCalendar) await _session.NewConversationAsync();
+            // A new page next to the open one, under the same page.
+            if (!AppKind.IsCalendar) await _session.NewConversationAsync(afterId: _session.CurrentId);
         });
         KeyboardAccelerators.Add(newConversation);
 
@@ -115,6 +119,8 @@ public sealed partial class MainPage : Page, IPageView
             ShowToast("Something went wrong: " + message + " It's in the crash report (gear button → Copy crash report).", 8));
         await _session.StartAsync();
         _started = true;
+        PlaceContents();
+        RenderConversations();
         LayoutSheet();
         if (CrashLog.HasUnreadCrash) await ShowLastCrashAsync();
     }
@@ -431,7 +437,8 @@ public sealed partial class MainPage : Page, IPageView
             Canvas.SetLeft(margin, MarginX - 16);
             RuleLayer.Children.Add(margin);
 
-            var title = new TextBlock { Text = "LONGHAND", FontSize = 13, FontWeight = Windows.UI.Text.FontWeights.SemiBold, Foreground = _muted, CharacterSpacing = 60 };
+            var title = _sheetTitle = new TextBlock { Text = "LONGHAND", FontSize = 13, FontWeight = Windows.UI.Text.FontWeights.SemiBold, Foreground = _muted, CharacterSpacing = 60 };
+            title.Visibility = Crumbs.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
             Canvas.SetLeft(title, MarginX);
             Canvas.SetTop(title, 48);
             RuleLayer.Children.Add(title);
@@ -576,116 +583,248 @@ public sealed partial class MainPage : Page, IPageView
 
     readonly Nextcloud _nextcloud = new();
 
-    // ---------- conversations ----------
+    // ---------- the contents (conversations) ----------
 
-    readonly Flyout _conversationsFlyout = new() { Placement = Windows.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Top };
-    readonly StackPanel _conversationList = new() { Spacing = 2, Width = 340 };
-    string? _armedDelete, _renaming;
-    bool _showArchived; // the flyout shows the archived conversations instead of the main list
+    // Every page of the notebook is a conversation. The contents list them as a ruled index, sub-pages indented under theirs.
+    const double PanelWidth = 300, DockAt = 900, RowHeight = 36, Indent = 22;
+    readonly StackPanel _conversationList = new();
+    readonly TextBlock _contentsTitle = new() { Text = "CONTENTS", FontSize = 13, FontWeight = Windows.UI.Text.FontWeights.SemiBold, CharacterSpacing = 60, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
+    readonly Button _archiveBack = new(), _foldContents = new(), _newPage = new(), _archivedToggle = new();
+    TextBlock? _sheetTitle;
+    string? _armedDelete, _renaming, _dragId;
+    bool _showArchived, _contentsOpen, _wasWide, _placed;
 
-    void BuildConversationsFlyout()
+    /// <summary>Whether the contents were folded away on a wide window, kept for next time.</summary>
+    static bool ContentsFolded
     {
-        _conversationsFlyout.Content = new ScrollViewer { Content = _conversationList, MaxHeight = 440 };
-        _conversationsFlyout.Opening += (_, _) =>
+        get => Windows.Storage.ApplicationData.Current.LocalSettings.Values["ContentsFolded"] is true;
+        set => Windows.Storage.ApplicationData.Current.LocalSettings.Values["ContentsFolded"] = value;
+    }
+
+    bool Wide => Root.ActualWidth >= DockAt;
+
+    void BuildContents()
+    {
+        Button Tool(Button b, string glyph, string tip)
         {
-            _armedDelete = _renaming = null;
-            _showArchived = false;
-            RenderConversations();
-        };
-        ConversationsButton.Flyout = _conversationsFlyout;
+            b.Style = (Style)Resources["ToolButton"];
+            b.Width = b.Height = 34;
+            b.Content = new FontIcon { Glyph = glyph, FontSize = 13 };
+            ToolTipService.SetToolTip(b, tip);
+            AutomationProperties.SetName(b, tip);
+            return b;
+        }
+        var head = new Grid { Height = 44 };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.Children.Add(Tool(_archiveBack, "", "Back to the contents"));
+        Grid.SetColumn(_contentsTitle, 1);
+        head.Children.Add(_contentsTitle);
+        Grid.SetColumn(Tool(_foldContents, "", "Fold the contents away"), 2);
+        head.Children.Add(_foldContents);
+        _contentsTitle.Foreground = _muted;
+
+        _newPage.Content = new TextBlock { Text = "+ new page", FontFamily = _handFont, FontSize = 21 };
+        _newPage.Foreground = _muted;
+        _newPage.Background = new SolidColorBrush(Colors.Transparent);
+        _newPage.BorderThickness = new Thickness(0);
+        _newPage.Padding = new Thickness(Indent + 4, 0, 4, 0);
+        _newPage.Height = RowHeight;
+        _newPage.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _newPage.HorizontalContentAlignment = HorizontalAlignment.Left;
+        ToolTipService.SetToolTip(_newPage, "A new page at the end");
+        // Dropping a page here sends it to the end of the top level.
+        _newPage.AllowDrop = true;
+        _newPage.DragOver += (_, e) => { e.AcceptedOperation = _dragId is null ? Windows.ApplicationModel.DataTransfer.DataPackageOperation.None : Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move; e.Handled = true; };
+        _newPage.Drop += (_, e) => Guard(async () =>
+        {
+            e.Handled = true;
+            if (_dragId is { } id) { _dragId = null; await _session.MoveConversationAsync(id, null, ConversationIndex.Place.Inside); }
+        });
+
+        var list = new StackPanel();
+        list.Children.Add(_conversationList);
+        list.Children.Add(_newPage);
+        var scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollMode = ScrollMode.Disabled };
+
+        _archivedToggle.Background = new SolidColorBrush(Colors.Transparent);
+        _archivedToggle.BorderThickness = new Thickness(0, 1, 0, 0);
+        _archivedToggle.BorderBrush = _trayLine;
+        _archivedToggle.CornerRadius = new CornerRadius(0);
+        _archivedToggle.Foreground = _muted;
+        _archivedToggle.FontSize = 13;
+        _archivedToggle.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _archivedToggle.HorizontalContentAlignment = HorizontalAlignment.Left;
+
+        var layout = new Grid();
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.Children.Add(head);
+        Grid.SetRow(scroll, 1);
+        layout.Children.Add(scroll);
+        Grid.SetRow(_archivedToggle, 2);
+        layout.Children.Add(_archivedToggle);
+        ContentsPanel.Child = layout;
+        ContentsPanel.Width = PanelWidth;
+        ContentsPanel.Background = _paper;
+        ContentsPanel.BorderBrush = _trayLine;
+        PullTab.Background = _tray;
+        PullTab.BorderBrush = _trayLine;
+        PullTab.Foreground = _muted;
+
+        ConversationsButton.Click += (_, _) => ShowContents(!_contentsOpen);
+        PullTab.Click += (_, _) => ShowContents(true);
+        _foldContents.Click += (_, _) => ShowContents(false);
+        Scrim.Tapped += (_, _) => ShowContents(false, remember: false);
+        _archivedToggle.Click += (_, _) => { _showArchived = true; _armedDelete = _renaming = null; RenderConversations(); };
+        _archiveBack.Click += (_, _) => { _showArchived = false; _armedDelete = _renaming = null; RenderConversations(); };
+        _newPage.Click += (_, _) => Guard(async () =>
+        {
+            if (!Wide) ShowContents(false, remember: false);
+            await _session.NewConversationAsync();
+        });
+        Root.SizeChanged += (_, _) => PlaceContents();
+        // Titles, new pages and moves arrive when the list is saved.
+        _data.IndexSaved += RenderConversations;
+        _contentsOpen = !ContentsFolded;
+    }
+
+    void ShowContents(bool open, bool remember = true)
+    {
+        _contentsOpen = open;
+        if (remember && Wide) ContentsFolded = !open;
+        if (!open) { _armedDelete = _renaming = null; _showArchived = false; }
+        PlaceContents();
+        RenderConversations();
+    }
+
+    /// <summary>Docked beside the page when the window is wide enough; otherwise over it, folded again once a page is picked.</summary>
+    void PlaceContents()
+    {
+        if (AppKind.IsCalendar || Root.ActualWidth <= 0) return;
+        bool wide = Wide;
+        // Going narrow puts the contents away (they would cover the page); going wide brings back what was chosen there.
+        if (!_placed || wide != _wasWide) _contentsOpen = wide && !ContentsFolded;
+        _placed = true;
+        _wasWide = wide;
+        bool docked = _contentsOpen && wide, changed = ContentsPanel.Visibility != (_contentsOpen ? Visibility.Visible : Visibility.Collapsed);
+        ContentsPanel.Visibility = _contentsOpen ? Visibility.Visible : Visibility.Collapsed;
+        PullTab.Visibility = _contentsOpen ? Visibility.Collapsed : Visibility.Visible;
+        Scrim.Visibility = _contentsOpen && !wide ? Visibility.Visible : Visibility.Collapsed;
+        ContentsPanel.BorderThickness = new Thickness(0, 0, 1, 0);
+        double left = docked ? PanelWidth : 0;
+        Scroller.Margin = new Thickness(left, 0, 0, 0);
+        Tray.Margin = new Thickness(12 + left, 0, 12, 16);
+        TypeBar.Margin = new Thickness(12 + left, 0, 12, 76);
+        ToastBox.Margin = new Thickness(16 + left, 16, 16, 16);
+        if (changed && _started) RenderConversations();
+    }
+
+    /// <summary>The contents (or, one tap away at their foot, the archive), and the path in the page's header.</summary>
+    void RenderConversations()
+    {
+        if (AppKind.IsCalendar) return;
+        RenderCrumbs();
+        // Not while a name is being typed or a page dragged: rebuilding the rows would drop them.
+        if (_renaming is not null || _dragId is not null || !_contentsOpen) return;
+        RebuildRows();
+    }
+
+    void RebuildRows()
+    {
+        var index = _session.Index;
+        var archive = index.Outline(archived: true);
+        if (_showArchived && archive.Count == 0) _showArchived = false;
+        _contentsTitle.Text = _showArchived ? "ARCHIVED" : "CONTENTS";
+        _archiveBack.Visibility = _showArchived ? Visibility.Visible : Visibility.Collapsed;
+        _newPage.Visibility = _showArchived ? Visibility.Collapsed : Visibility.Visible;
+        int roots = archive.Count(r => r.Depth == 0);
+        _archivedToggle.Visibility = _showArchived || roots == 0 ? Visibility.Collapsed : Visibility.Visible;
+        _archivedToggle.Content = $"Archived ({roots})";
+
+        _conversationList.Children.Clear();
+        foreach (var row in _showArchived ? archive : index.Outline(archived: false))
+            _conversationList.Children.Add(Entry(row.Note, row.Depth, _showArchived));
+    }
+
+    void RenderCrumbs()
+    {
+        var path = _session.Index.Path(_session.CurrentId);
+        Crumbs.Children.Clear();
+        bool nested = path.Count > 1;
+        Crumbs.Visibility = nested ? Visibility.Visible : Visibility.Collapsed;
+        if (_sheetTitle is not null) _sheetTitle.Visibility = nested ? Visibility.Collapsed : Visibility.Visible;
+        if (!nested) return;
+        TextBlock Label(string text) => new() { Text = text.ToUpperInvariant(), FontSize = 13, FontWeight = Windows.UI.Text.FontWeights.SemiBold, CharacterSpacing = 60, Foreground = _muted, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 220, VerticalAlignment = VerticalAlignment.Center };
+        for (int i = 0; i < path.Count; i++)
+        {
+            var page = path[i];
+            if (i > 0) Crumbs.Children.Add(new TextBlock { Text = "›", Foreground = _muted, Margin = new Thickness(2, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center });
+            if (i == path.Count - 1)
+            {
+                var here = Label(page.Title);
+                here.Margin = new Thickness(6, 0, 6, 0);
+                Crumbs.Children.Add(here);
+                continue;
+            }
+            var label = Label(page.Title);
+            label.TextDecorations = Windows.UI.Text.TextDecorations.Underline;
+            var up = new Button { Content = label, Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0), Padding = new Thickness(6, 4, 6, 4) };
+            ToolTipService.SetToolTip(up, "Open " + page.Title);
+            up.Click += (_, _) => Guard(() => OpenPageAsync(page.Id));
+            Crumbs.Children.Add(up);
+        }
+    }
+
+    async Task OpenPageAsync(string id)
+    {
+        if (!Wide) ShowContents(false, remember: false);
+        _armedDelete = null;
+        await _session.OpenConversationAsync(id);
+        RenderConversations();
     }
 
     /// <summary>
-    /// The main list, with the archived conversations one tap away at its foot. Archiving keeps a conversation; only from the
-    /// archive can one be deleted for good.
+    /// One page in the contents: a fold arrow when it has pages under it, its name in the hand, and when it was written in. The open
+    /// page (and one under the mouse) also shows what can be done with it. Pages are dragged by their rows: onto the top or bottom
+    /// of another to go before or after it, onto its middle to go under it.
     /// </summary>
-    void RenderConversations()
+    FrameworkElement Entry(Conversation c, int depth, bool archive)
     {
-        _conversationList.Children.Clear();
-        var archived = _session.Index.Archived().ToList();
-        if (archived.Count == 0) _showArchived = false;
+        var index = _session.Index;
+        bool current = c.Id == _session.CurrentId, armed = _armedDelete == c.Id;
+        int kids = index.Children(c.Id).Count(k => archive || !k.Archived);
 
-        if (_showArchived)
-        {
-            var back = SectionButton("\uE76B", "Archived conversations", null);
-            ToolTipService.SetToolTip(back, "Back to the conversations");
-            back.Click += (_, _) =>
-            {
-                _showArchived = false;
-                _armedDelete = _renaming = null;
-                RenderConversations();
-            };
-            _conversationList.Children.Add(back);
-            foreach (var c in archived) _conversationList.Children.Add(ConversationRow(c));
-            return;
-        }
-
-        var add = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
-        var addLabel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        addLabel.Children.Add(new FontIcon { Glyph = "\uE710", FontSize = 14 });
-        addLabel.Children.Add(new TextBlock { Text = "New conversation" });
-        add.Content = addLabel;
-        add.Click += (_, _) => Guard(async () =>
-        {
-            _conversationsFlyout.Hide();
-            await _session.NewConversationAsync();
-        });
-        _conversationList.Children.Add(add);
-
-        foreach (var c in _session.Index.Active()) _conversationList.Children.Add(ConversationRow(c));
-
-        if (archived.Count > 0)
-        {
-            var more = SectionButton("\uE7B8", $"Archived ({archived.Count})", "\uE76C");
-            more.Margin = new Thickness(0, 6, 0, 0);
-            more.Click += (_, _) =>
-            {
-                _showArchived = true;
-                _armedDelete = _renaming = null;
-                RenderConversations();
-            };
-            _conversationList.Children.Add(more);
-        }
-    }
-
-    /// <summary>A plain full-width row: an icon, a label and, optionally, a chevron at the end.</summary>
-    static Button SectionButton(string glyph, string text, string? trailingGlyph)
-    {
-        var grid = new Grid { ColumnSpacing = 10 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.Children.Add(new FontIcon { Glyph = glyph, FontSize = 14 });
-        var label = new TextBlock { Text = text, Opacity = 0.85 };
-        Grid.SetColumn(label, 1);
-        grid.Children.Add(label);
-        if (trailingGlyph is not null)
-        {
-            var chevron = new FontIcon { Glyph = trailingGlyph, FontSize = 12, Opacity = 0.75 };
-            Grid.SetColumn(chevron, 2);
-            grid.Children.Add(chevron);
-        }
-        return new Button
-        {
-            Content = grid,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Background = new SolidColorBrush(Colors.Transparent),
-        };
-    }
-
-    UIElement ConversationRow(Conversation c)
-    {
-        var row = new Grid { ColumnSpacing = 4 };
+        var row = new Grid { Height = RowHeight, Padding = new Thickness(depth * Indent, 0, 0, 0), Background = new SolidColorBrush(Colors.Transparent) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Indent) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var rule = new Rectangle { Height = 1, Fill = _rule, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(-depth * Indent, 0, 0, 0), IsHitTestVisible = false };
+        Grid.SetColumnSpan(rule, 4);
+        row.Children.Add(rule);
+
+        var fold = new Button
+        {
+            Content = new FontIcon { Glyph = c.Collapsed ? "" : "", FontSize = 10 },
+            Width = Indent, Height = RowHeight - 4, Padding = new Thickness(0), BorderThickness = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent), Foreground = _muted,
+            Visibility = kids > 0 ? Visibility.Visible : Visibility.Collapsed,
+        };
+        ToolTipService.SetToolTip(fold, c.Collapsed ? "Show the pages under it" : "Fold the pages under it");
+        fold.Click += (_, _) => Guard(() => _session.SetCollapsedAsync(c.Id, !c.Collapsed));
+        row.Children.Add(fold);
 
         if (_renaming == c.Id)
         {
-            var box = new TextBox { Text = c.CustomTitle.Length > 0 ? c.CustomTitle : c.AutoTitle, PlaceholderText = "Name", MaxLength = 80 };
+            var box = new TextBox { Text = c.CustomTitle.Length > 0 ? c.CustomTitle : c.AutoTitle, PlaceholderText = "Name (empty for the automatic one)", MaxLength = 80, FontFamily = _handFont, FontSize = 18, VerticalAlignment = VerticalAlignment.Center };
+            bool done = false;
             async Task Commit()
             {
+                if (done) return;
+                done = true;
                 _renaming = null;
                 await _session.RenameConversationAsync(c.Id, box.Text);
                 RenderConversations();
@@ -693,108 +832,182 @@ public sealed partial class MainPage : Page, IPageView
             box.KeyDown += (_, e) => Guard(async () =>
             {
                 if (e.Key == Windows.System.VirtualKey.Enter) await Commit();
-                else if (e.Key == Windows.System.VirtualKey.Escape)
-                {
-                    _renaming = null;
-                    RenderConversations();
-                }
+                else if (e.Key == Windows.System.VirtualKey.Escape) { done = true; _renaming = null; RenderConversations(); }
             });
-            var ok = new Button { Content = new FontIcon { Glyph = "\uE73E", FontSize = 14 } };
-            ToolTipService.SetToolTip(ok, "Save the name (an empty name goes back to the automatic one)");
-            ok.Click += (_, _) => Guard(() => Commit());
-            Grid.SetColumnSpan(box, 2);
-            Grid.SetColumn(ok, 2);
+            box.LostFocus += (_, _) => Guard(() => Commit());
+            Grid.SetColumn(box, 1);
+            Grid.SetColumnSpan(box, 3);
             row.Children.Add(box);
-            row.Children.Add(ok);
             box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.SelectAll(); };
             return row;
         }
 
-        var label = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left };
-        label.Children.Add(new TextBlock
+        var title = new TextBlock
         {
-            Text = c.Title,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            FontWeight = c.Id == _session.CurrentId ? Windows.UI.Text.FontWeights.Bold : Windows.UI.Text.FontWeights.SemiBold,
-        });
-        label.Children.Add(new TextBlock
-        {
-            Text = (c.Id == _session.CurrentId ? "Open now · " : "") + ConversationIndex.When(c.Updated, DateTimeOffset.UtcNow),
-            FontSize = 12,
-            Opacity = 0.75,
-        });
-        var open = new Button
-        {
-            Content = label,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Left,
-            Background = new SolidColorBrush(Colors.Transparent),
+            Text = c.Title, FontFamily = _handFont, FontSize = 21, VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis, Foreground = current ? _claudeInk : _uiText, Margin = new Thickness(4, 0, 4, 0),
+            TextDecorations = current ? Windows.UI.Text.TextDecorations.Underline : Windows.UI.Text.TextDecorations.None,
         };
-        open.Click += (_, _) => Guard(async () =>
-        {
-            _conversationsFlyout.Hide();
-            await _session.OpenConversationAsync(c.Id);
-        });
+        ToolTipService.SetToolTip(title, c.Title);
+        var titleArea = new Border { Child = title, Background = new SolidColorBrush(Colors.Transparent) };
+        titleArea.Tapped += (_, e) => { e.Handled = true; Guard(() => OpenPageAsync(c.Id)); };
+        Grid.SetColumn(titleArea, 1);
+        row.Children.Add(titleArea);
 
-        var rename = new Button { Content = new FontIcon { Glyph = "\uE70F", FontSize = 14 } };
-        ToolTipService.SetToolTip(rename, "Rename");
-        rename.Click += (_, _) =>
+        var when = new TextBlock
+        {
+            Text = c.Collapsed && kids > 0 ? $"{kids} more" : ConversationIndex.When(c.Updated, DateTimeOffset.UtcNow),
+            FontSize = 12, Foreground = _muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 4, 0),
+        };
+        Grid.SetColumn(when, 2);
+        row.Children.Add(when);
+
+        var acts = new StackPanel { Orientation = Orientation.Horizontal };
+        Button Act(string glyph, string tip, Func<Task> run)
+        {
+            var b = new Button { Content = new FontIcon { Glyph = glyph, FontSize = 13 }, Width = 30, Height = 30, Padding = new Thickness(0), BorderThickness = new Thickness(0), Background = new SolidColorBrush(Colors.Transparent) };
+            ToolTipService.SetToolTip(b, tip);
+            AutomationProperties.SetName(b, tip);
+            b.Click += (_, _) => Guard(run);
+            acts.Children.Add(b);
+            return b;
+        }
+        Task Rename()
         {
             _renaming = c.Id;
             _armedDelete = null;
-            RenderConversations();
-        };
-
-        Grid.SetColumn(rename, 1);
-        row.Children.Add(open);
-        row.Children.Add(rename);
-
-        if (!c.Archived)
+            RebuildRows();
+            return Task.CompletedTask;
+        }
+        if (!archive)
         {
-            var archive = new Button { Content = new FontIcon { Glyph = "\uE7B8", FontSize = 14 } };
-            ToolTipService.SetToolTip(archive, "Archive (it stays under Archived)");
-            archive.Click += (_, _) => Guard(async () =>
+            Act("", "A new page under this one", async () =>
+            {
+                if (!Wide) ShowContents(false, remember: false);
+                await _session.NewConversationAsync(parentId: c.Id);
+            });
+            Act("", "Rename", Rename);
+            Act("", kids > 0 ? "Archive, with the pages under it" : "Archive (it stays under Archived)", async () =>
             {
                 _armedDelete = null;
                 await _session.ArchiveConversationAsync(c.Id, true);
                 RenderConversations();
             });
-            Grid.SetColumn(archive, 2);
-            row.Children.Add(archive);
-            return row;
         }
-
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var restore = new Button { Content = new FontIcon { Glyph = "\uE7A7", FontSize = 14 } };
-        ToolTipService.SetToolTip(restore, "Back to the conversations");
-        restore.Click += (_, _) => Guard(async () =>
+        else
         {
-            _armedDelete = null;
-            await _session.ArchiveConversationAsync(c.Id, false);
-            RenderConversations();
-        });
-
-        bool armed = _armedDelete == c.Id;
-        var delete = new Button { Content = armed ? new TextBlock { Text = "Delete?" } : new FontIcon { Glyph = "\uE74D", FontSize = 14 } };
-        ToolTipService.SetToolTip(delete, armed ? "Tap again to delete this conversation for good" : "Delete");
-        delete.Click += (_, _) => Guard(async () =>
-        {
-            if (!armed)
+            // Only a page archived itself comes back; the pages under it go with it.
+            if (depth == 0)
+                Act("", "Back to the contents", async () =>
+                {
+                    _armedDelete = null;
+                    await _session.ArchiveConversationAsync(c.Id, false);
+                    RenderConversations();
+                });
+            Act("", "Rename", Rename);
+            var delete = Act("", armed ? "Tap again to delete this page for good" + (kids > 0 ? ", with the pages under it" : "") : "Delete for good", async () =>
             {
-                _armedDelete = c.Id;
+                if (_armedDelete != c.Id)
+                {
+                    _armedDelete = c.Id;
+                    RenderConversations();
+                    return;
+                }
+                _armedDelete = null;
+                await _session.DeleteConversationAsync(c.Id);
                 RenderConversations();
+            });
+            if (armed)
+            {
+                delete.Content = new TextBlock { Text = "Delete?", FontSize = 12, FontWeight = Windows.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(Hex(0xC2402A)) };
+                delete.Width = double.NaN;
+                delete.Padding = new Thickness(6, 0, 6, 0);
+            }
+        }
+        Grid.SetColumn(acts, 3);
+        row.Children.Add(acts);
+        void ShowActs(bool show)
+        {
+            acts.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            when.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        }
+        ShowActs(current || armed);
+        row.PointerEntered += (_, e) => { if (e.Pointer.PointerDeviceType == Windows.Devices.Input.PointerDeviceType.Mouse) ShowActs(true); };
+        row.PointerExited += (_, _) => ShowActs(current || armed);
+
+        if (!archive) MakeDraggable(row, c, depth);
+        return row;
+    }
+
+    void MakeDraggable(Grid row, Conversation c, int depth)
+    {
+        // The line or frame showing where a dragged page would land.
+        var mark = new Rectangle { IsHitTestVisible = false, Visibility = Visibility.Collapsed, Stroke = _claudeInk, Fill = _claudeInk };
+        Grid.SetColumn(mark, 1);
+        Grid.SetColumnSpan(mark, 3);
+        row.Children.Add(mark);
+        ConversationIndex.Place? place = null;
+
+        row.CanDrag = true;
+        row.DragStarting += (_, e) =>
+        {
+            _dragId = c.Id;
+            e.Data.SetText(c.Title);
+            e.Data.RequestedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move;
+            row.Opacity = 0.45;
+        };
+        row.DropCompleted += (_, _) =>
+        {
+            row.Opacity = 1;
+            _dragId = null;
+            RenderConversations();
+        };
+        row.AllowDrop = true;
+        row.DragOver += (_, e) =>
+        {
+            e.Handled = true;
+            // A page and what is under it move together, so none of those can be where it lands.
+            if (_dragId is null || _session.Index.Subtree(_dragId).Any(s => s.Id == c.Id))
+            {
+                e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.None;
+                mark.Visibility = Visibility.Collapsed;
                 return;
             }
-            _armedDelete = null;
-            await _session.DeleteConversationAsync(c.Id);
-            RenderConversations();
+            double f = e.GetPosition(row).Y / Math.Max(1, row.ActualHeight);
+            place = f < 0.28 ? ConversationIndex.Place.Before : f > 0.72 ? ConversationIndex.Place.After : ConversationIndex.Place.Inside;
+            e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move;
+            e.DragUIOverride.Caption = place switch
+            {
+                ConversationIndex.Place.Before => "Before " + c.Title,
+                ConversationIndex.Place.After => "After " + c.Title,
+                _ => "Under " + c.Title,
+            };
+            mark.Visibility = Visibility.Visible;
+            if (place == ConversationIndex.Place.Inside)
+            {
+                mark.Height = double.NaN;
+                mark.VerticalAlignment = VerticalAlignment.Stretch;
+                mark.Fill = null;
+                mark.StrokeThickness = 1.5;
+                mark.StrokeDashArray = new DoubleCollection { 3, 2 };
+            }
+            else
+            {
+                mark.Height = 2;
+                mark.VerticalAlignment = place == ConversationIndex.Place.Before ? VerticalAlignment.Top : VerticalAlignment.Bottom;
+                mark.Fill = _claudeInk;
+                mark.StrokeThickness = 0;
+            }
+        };
+        row.DragLeave += (_, _) => mark.Visibility = Visibility.Collapsed;
+        row.Drop += (_, e) => Guard(async () =>
+        {
+            e.Handled = true;
+            mark.Visibility = Visibility.Collapsed;
+            if (_dragId is not { } id || place is not { } where) return;
+            _dragId = null;
+            await _session.MoveConversationAsync(id, c.Id, where);
         });
-
-        Grid.SetColumn(restore, 2);
-        Grid.SetColumn(delete, 3);
-        row.Children.Add(restore);
-        row.Children.Add(delete);
-        return row;
     }
 
     void Settings_Click(object sender, RoutedEventArgs e) => Guard(() => PromptForSignInAsync());

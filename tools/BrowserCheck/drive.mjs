@@ -44,7 +44,7 @@ await call('Runtime.enable'); await call('Page.enable');
 await call('Emulation.setDeviceMetricsOverride', { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
 await call('Page.navigate', { url: pageUrl });
 check('the hint note appears', await until(`document.querySelector('.note.hint') !== null`));
-check('the conversation list arrives', await until(`document.getElementById('flyout') !== null`));
+check('the contents arrive, docked beside the page on a wide window', await until(`conversationState.outline.length === 1 && !document.getElementById('contents').hidden && document.body.classList.contains('docked') && document.getElementById('scroller').getBoundingClientRect().left >= 299`));
 await sleep(500);
 await shot('1-empty');
 
@@ -164,10 +164,9 @@ check('and the ink', await until(`typeof strokes !== 'undefined' && strokes.size
 await sleep(800);
 await shot('5-reloaded');
 
-// Conversations flyout + settings dialog.
-await evaluate(`document.getElementById('conversations').click()`);
+// The contents + settings dialog.
 await sleep(300);
-await shot('6-flyout');
+await shot('6-contents');
 await evaluate(`document.getElementById('newConversation').click()`);
 check('a new conversation shows the hint again', await until(`document.querySelectorAll('.note:not(.hint)').length === 0 && document.querySelector('.note.hint') !== null`));
 // Type a note with the real keyboard path: the bar opens, text goes in, Enter sends.
@@ -281,6 +280,56 @@ await sleep(300);
 await shot('7-settings');
 await evaluate(`(() => { document.getElementById('modelSelect').value = 'gpt-6.1-terra'; document.getElementById('settingsSave').click(); })()`);
 check('choosing a model there changes this conversation\'s', await until(`!document.getElementById('settings').open && conversationState.model === 'gpt-6.1-terra'`));
+
+// ----- The contents: pages under pages, the path in the header, folding, dragging, and the panel folded away -----
+const rows = `[...document.querySelectorAll('#conversationList .entry')].map(r => r.dataset.depth).join()`;
+await evaluate(`document.querySelector('#conversationList .entry.current .acts button').click()`);
+check('"+" on a page starts a page under it', await until(`conversationState.path.length === 2 && ${rows} === '0,0,1'`));
+check('the header shows the path, the page above tappable', await until(`!document.getElementById('crumbs').hidden && document.querySelectorAll('#crumbs button').length === 1`));
+await sleep(300);
+await shot('9-subpage');
+await evaluate(`document.querySelector('#crumbs button').click()`);
+check('tapping it opens that page, and the blank sub-page goes away', await until(`conversationState.path.length === 1 && ${rows} === '0,0'`));
+await evaluate(`document.querySelector('#conversationList .entry.current .acts button').click()`);
+await until(`conversationState.path.length === 2`);
+await evaluate(`showTypeBar(true)`);
+await call('Input.insertText', { text: 'A sub-page' });
+await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+await until(`document.querySelectorAll('.note.typed').length === 1 && document.querySelectorAll('.note:not(.typed):not(.hint)').length > 0 && !state.busy`, 20000);
+await evaluate(`showTypeBar(false)`);
+await evaluate(`document.querySelector('#crumbs button').click()`);
+check('a sub-page that was written in stays', await until(`conversationState.path.length === 1 && ${rows} === '0,0,1'`));
+await evaluate(`document.querySelector('#conversationList .entry.current .fold').click()`);
+check('folding a page hides the pages under it', await until(`${rows} === '0,0' && document.querySelector('#conversationList .entry.current .when').textContent === '1 more'`));
+await evaluate(`document.querySelector('#conversationList .entry.current .fold').click()`);
+await until(`${rows} === '0,0,1'`);
+// Drag the sub-page onto the middle of the first page: it goes under that one instead.
+const rowAt = async i => JSON.parse(await evaluate(`(() => { const r = document.querySelectorAll('#conversationList .entry .open')[${i}].getBoundingClientRect(); return JSON.stringify([r.left + 40, r.top + r.height / 2]); })()`));
+const lastId = await evaluate(`document.querySelectorAll('#conversationList .entry')[2].dataset.id`);
+const [fx, fy] = await rowAt(2), [dx, dy] = await rowAt(0);
+await mouse('mousePressed', fx, fy);
+for (let i = 1; i <= 8; i++) { await mouse('mouseMoved', fx, fy + (dy - fy) * i / 8); await sleep(16); }
+check('dragging shows where it would land', await evaluate(`document.querySelector('#conversationList .entry.drop-inside') !== null`));
+await mouse("mouseReleased", dx, dy);
+check('dropping a page on another puts it under that one', await until(`${rows} === '0,1,0' && document.querySelectorAll('#conversationList .entry')[1].dataset.id === '${lastId}'`));
+await evaluate(`document.getElementById('foldContents').click()`);
+check('folded away, the page takes the width back and only the pull tab stays', await until(`document.getElementById('contents').hidden && !document.getElementById('pullTab').hidden && !document.body.classList.contains('docked') && document.getElementById('scroller').getBoundingClientRect().left === 0`));
+await sleep(300);
+await shot('9b-folded');
+await call('Page.reload');
+check('it stays folded after a reload', await until(`typeof conversationState !== 'undefined' && conversationState.outline.length === 3 && document.getElementById('contents').hidden && !document.getElementById('pullTab').hidden`));
+await evaluate(`document.getElementById('pullTab').click()`);
+check('the pull tab brings it back', await until(`!document.getElementById('contents').hidden && document.body.classList.contains('docked')`));
+await call('Emulation.setDeviceMetricsOverride', { width: 600, height: 800, deviceScaleFactor: 1, mobile: false });
+check('on a narrow window it folds away rather than squeeze the page', await until(`document.getElementById('contents').hidden && !document.body.classList.contains('docked')`));
+await evaluate(`document.getElementById('pullTab').click()`);
+check('and comes over the page when pulled out', await until(`!document.getElementById('contents').hidden && !document.getElementById('scrim').hidden && document.getElementById('scroller').getBoundingClientRect().left === 0`));
+await sleep(300);
+await shot('9c-narrow');
+await evaluate(`document.querySelectorAll('#conversationList .entry .open')[1].click()`);
+check('picking a page there opens it and puts the contents away', await until(`document.getElementById('contents').hidden && conversationState.path.length === 2`));
+await call('Emulation.setDeviceMetricsOverride', { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
 
 // ----- Longhand Score: a head and its stem written on the staff become a quarter note, the ink comes off, undo takes it back -----
 await call('Page.navigate', { url: pageUrl.replace(/\/?$/, '/') + 'score' });

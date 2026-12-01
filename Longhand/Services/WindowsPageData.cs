@@ -31,7 +31,14 @@ public sealed class WindowsPageData : IPageData, IDayData
     }
 
     public Task<ConversationIndex> LoadIndexAsync() => ConversationStore.LoadAsync();
-    public Task SaveIndexAsync(ConversationIndex index) => ConversationStore.SaveAsync(index);
+    /// <summary>Raised after the list of pages is saved, so the contents can show what changed (a title, a new page, a move).</summary>
+    public event Action? IndexSaved;
+
+    public async Task SaveIndexAsync(ConversationIndex index)
+    {
+        await ConversationStore.SaveAsync(index);
+        IndexSaved?.Invoke();
+    }
 
     public async Task<List<SavedNote>?> LoadPageAsync(string id) =>
         await PageStore.LoadAsync(await ConversationStore.FolderAsync(id), _ink());

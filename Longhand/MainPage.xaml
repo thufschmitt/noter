@@ -43,6 +43,9 @@
                 <!-- The frame, knobs, drag preview and lasso for editing a layout. It sits above the ink, so the pen grabs them
                      instead of writing; where it has nothing, the pen writes. -->
                 <Canvas x:Name="EditLayer" />
+                <!-- Where the open page sits among the others, in its header; the pages above it can be tapped (built in code). -->
+                <StackPanel x:Name="Crumbs" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Top"
+                            Margin="68,38,200,0" Visibility="Collapsed" />
             </Grid>
         </ScrollViewer>
 
@@ -144,9 +147,9 @@
                               ToolTipService.ToolTip="Type a note" AutomationProperties.Name="Type a note">
                     <FontIcon Glyph="&#xE765;" FontSize="18" />
                 </ToggleButton>
-                <!-- The flyout (conversation list) is built in code. -->
+                <!-- Folds the contents (the panel of pages, built in code) away or brings them back. -->
                 <Button x:Name="ConversationsButton" Style="{StaticResource ToolButton}"
-                        ToolTipService.ToolTip="Conversations (Ctrl+N for a new one)" AutomationProperties.Name="Conversations">
+                        ToolTipService.ToolTip="Contents (Ctrl+N for a new page)" AutomationProperties.Name="Contents">
                     <FontIcon Glyph="&#xE8F1;" FontSize="18" />
                 </Button>
                 <Button x:Name="SettingsButton" Click="Settings_Click" Style="{StaticResource ToolButton}"
@@ -174,5 +177,16 @@
                 </Button>
             </StackPanel>
         </Border>
+
+        <!-- The contents: every page, sub-pages indented under theirs (rows built in code). Docked beside the page on a wide
+             window; over it, with the scrim behind, on a narrow one. Folded away, only the pull tab stays. -->
+        <Rectangle x:Name="Scrim" Fill="#47000000" Visibility="Collapsed" />
+        <Border x:Name="ContentsPanel" Width="300" HorizontalAlignment="Left" BorderThickness="0,0,1,0" Padding="14,14,10,12"
+                Visibility="Collapsed" />
+        <Button x:Name="PullTab" Width="24" Height="76" Padding="0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                CornerRadius="0,10,10,0" BorderThickness="0,1,1,1" Visibility="Collapsed"
+                ToolTipService.ToolTip="Contents" AutomationProperties.Name="Show the contents">
+            <FontIcon Glyph="&#xE76C;" FontSize="12" />
+        </Button>
     </Grid>
 </Page>
