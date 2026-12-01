@@ -313,6 +313,12 @@ for (let i = 1; i <= 8; i++) { await mouse('mouseMoved', fx, fy + (dy - fy) * i 
 check('dragging shows where it would land', await evaluate(`document.querySelector('#conversationList .entry.drop-inside') !== null`));
 await mouse("mouseReleased", dx, dy);
 check('dropping a page on another puts it under that one', await until(`${rows} === '0,1,0' && document.querySelectorAll('#conversationList .entry')[1].dataset.id === '${lastId}'`));
+await evaluate(`document.getElementById('swapSide').click()`);
+check('the contents can move to the right, the page making room on that side', await until(`document.body.classList.contains('right') && document.getElementById('contents').getBoundingClientRect().right === innerWidth && document.getElementById('scroller').getBoundingClientRect().left === 0 && document.getElementById('scroller').getBoundingClientRect().right <= innerWidth - 300`));
+await sleep(300);
+await shot('9a-right');
+await evaluate(`document.getElementById('swapSide').click()`);
+check('and back to the left', await until(`!document.body.classList.contains('right') && document.getElementById('contents').getBoundingClientRect().left === 0`));
 await evaluate(`document.getElementById('foldContents').click()`);
 check('folded away, the page takes the width back and only the pull tab stays', await until(`document.getElementById('contents').hidden && !document.getElementById('pullTab').hidden && !document.body.classList.contains('docked') && document.getElementById('scroller').getBoundingClientRect().left === 0`));
 await sleep(300);

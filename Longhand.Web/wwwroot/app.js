@@ -1074,8 +1074,17 @@ function showContents(open, remember = true) {
   if (contentsOpen) renderConversations();
 }
 
+// Which side the contents sit on: the left unless moved, remembered by this browser.
+let sideRight = (() => { try { return localStorage.getItem('longhand.contentsSide') === 'right'; } catch { return false; } })();
+
 function placeContents() {
   const docked = contentsOpen && wide.matches;
+  const right = sideRight;
+  if (document.body.classList.contains('right') !== right) {
+    document.body.classList.toggle('right', right);
+    $('swapSide').title = $('swapSide').ariaLabel = right ? 'Move the contents to the left' : 'Move the contents to the right';
+    if (docked && layout()) send({ t: 'width', width: sheetWidth });
+  }
   $('contents').hidden = !contentsOpen;
   $('pullTab').hidden = contentsOpen || calendarMode;
   $('scrim').hidden = !contentsOpen || wide.matches;
@@ -1268,6 +1277,11 @@ $('conversationList').addEventListener('contextmenu', e => { if (e.target.closes
 $('conversations').onclick = () => showContents(!contentsOpen);
 $('pullTab').onclick = () => showContents(true);
 $('foldContents').onclick = () => showContents(false);
+$('swapSide').onclick = () => {
+  sideRight = !sideRight;
+  try { localStorage.setItem('longhand.contentsSide', sideRight ? 'right' : 'left'); } catch { }
+  placeContents();
+};
 $('scrim').onclick = () => showContents(false, false);
 $('archivedToggle').onclick = () => { showArchived = true; armedDelete = renaming = null; renderConversations(); };
 $('archiveBack').onclick = () => { showArchived = false; armedDelete = renaming = null; renderConversations(); };

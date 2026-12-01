@@ -589,7 +589,7 @@ public sealed partial class MainPage : Page, IPageView
     const double PanelWidth = 300, DockAt = 900, RowHeight = 36, Indent = 22;
     readonly StackPanel _conversationList = new();
     readonly TextBlock _contentsTitle = new() { Text = "CONTENTS", FontSize = 13, FontWeight = Windows.UI.Text.FontWeights.SemiBold, CharacterSpacing = 60, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
-    readonly Button _archiveBack = new(), _foldContents = new(), _newPage = new(), _archivedToggle = new();
+    readonly Button _archiveBack = new(), _foldContents = new(), _swapSide = new(), _newPage = new(), _archivedToggle = new();
     TextBlock? _sheetTitle;
     string? _armedDelete, _renaming, _dragId;
     bool _showArchived, _contentsOpen, _wasWide, _placed;
@@ -599,6 +599,13 @@ public sealed partial class MainPage : Page, IPageView
     {
         get => Windows.Storage.ApplicationData.Current.LocalSettings.Values["ContentsFolded"] is true;
         set => Windows.Storage.ApplicationData.Current.LocalSettings.Values["ContentsFolded"] = value;
+    }
+
+    /// <summary>Whether the contents sit on the right of the window instead of the left, kept for next time.</summary>
+    static bool ContentsOnRight
+    {
+        get => Windows.Storage.ApplicationData.Current.LocalSettings.Values["ContentsOnRight"] is true;
+        set => Windows.Storage.ApplicationData.Current.LocalSettings.Values["ContentsOnRight"] = value;
     }
 
     bool Wide => Root.ActualWidth >= DockAt;
@@ -618,10 +625,13 @@ public sealed partial class MainPage : Page, IPageView
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.Children.Add(Tool(_archiveBack, "", "Back to the contents"));
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.Children.Add(Tool(_archiveBack, "\uE76B", "Back to the contents"));
+        Grid.SetColumn(Tool(_swapSide, "\uE8AB", "Move the contents to the other side"), 2);
+        head.Children.Add(_swapSide);
         Grid.SetColumn(_contentsTitle, 1);
         head.Children.Add(_contentsTitle);
-        Grid.SetColumn(Tool(_foldContents, "", "Fold the contents away"), 2);
+        Grid.SetColumn(Tool(_foldContents, "\uE892", "Fold the contents away"), 3);
         head.Children.Add(_foldContents);
         _contentsTitle.Foreground = _muted;
 
@@ -677,6 +687,11 @@ public sealed partial class MainPage : Page, IPageView
         ConversationsButton.Click += (_, _) => ShowContents(!_contentsOpen);
         PullTab.Click += (_, _) => ShowContents(true);
         _foldContents.Click += (_, _) => ShowContents(false);
+        _swapSide.Click += (_, _) =>
+        {
+            ContentsOnRight = !ContentsOnRight;
+            PlaceContents();
+        };
         Scrim.Tapped += (_, _) => ShowContents(false, remember: false);
         _archivedToggle.Click += (_, _) => { _showArchived = true; _armedDelete = _renaming = null; RenderConversations(); };
         _archiveBack.Click += (_, _) => { _showArchived = false; _armedDelete = _renaming = null; RenderConversations(); };
@@ -713,12 +728,21 @@ public sealed partial class MainPage : Page, IPageView
         ContentsPanel.Visibility = _contentsOpen ? Visibility.Visible : Visibility.Collapsed;
         PullTab.Visibility = _contentsOpen ? Visibility.Collapsed : Visibility.Visible;
         Scrim.Visibility = _contentsOpen && !wide ? Visibility.Visible : Visibility.Collapsed;
-        ContentsPanel.BorderThickness = new Thickness(0, 0, 1, 0);
-        double left = docked ? PanelWidth : 0;
-        Scroller.Margin = new Thickness(left, 0, 0, 0);
-        Tray.Margin = new Thickness(12 + left, 0, 12, 16);
-        TypeBar.Margin = new Thickness(12 + left, 0, 12, 76);
-        ToastBox.Margin = new Thickness(16 + left, 16, 16, 16);
+        // On whichever side was chosen; the page, and the bars centred on it, make room on that side.
+        bool right = ContentsOnRight;
+        var side = right ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+        ContentsPanel.HorizontalAlignment = PullTab.HorizontalAlignment = side;
+        ContentsPanel.BorderThickness = right ? new Thickness(1, 0, 0, 0) : new Thickness(0, 0, 1, 0);
+        PullTab.CornerRadius = right ? new CornerRadius(10, 0, 0, 10) : new CornerRadius(0, 10, 10, 0);
+        PullTab.BorderThickness = right ? new Thickness(1, 1, 0, 1) : new Thickness(0, 1, 1, 1);
+        PullTab.Content = new FontIcon { Glyph = right ? "\uE76B" : "\uE76C", FontSize = 12 };
+        _foldContents.Content = new FontIcon { Glyph = right ? "\uE893" : "\uE892", FontSize = 13 };
+        ToolTipService.SetToolTip(_swapSide, right ? "Move the contents to the left" : "Move the contents to the right");
+        double room = docked ? PanelWidth : 0, left = right ? 0 : room, rightRoom = right ? room : 0;
+        Scroller.Margin = new Thickness(left, 0, rightRoom, 0);
+        Tray.Margin = new Thickness(12 + left, 0, 12 + rightRoom, 16);
+        TypeBar.Margin = new Thickness(12 + left, 0, 12 + rightRoom, 76);
+        ToastBox.Margin = new Thickness(16 + left, 16, 16 + rightRoom, 16);
         if (changed && _started) RenderConversations();
     }
 
@@ -808,7 +832,7 @@ public sealed partial class MainPage : Page, IPageView
 
         var fold = new Button
         {
-            Content = new FontIcon { Glyph = c.Collapsed ? "" : "", FontSize = 10 },
+            Content = new FontIcon { Glyph = c.Collapsed ? "\uE76C" : "\uE70D", FontSize = 10 },
             Width = Indent, Height = RowHeight - 4, Padding = new Thickness(0), BorderThickness = new Thickness(0),
             Background = new SolidColorBrush(Colors.Transparent), Foreground = _muted,
             Visibility = kids > 0 ? Visibility.Visible : Visibility.Collapsed,
@@ -881,13 +905,13 @@ public sealed partial class MainPage : Page, IPageView
         }
         if (!archive)
         {
-            Act("", "A new page under this one", async () =>
+            Act("\uE710", "A new page under this one", async () =>
             {
                 if (!Wide) ShowContents(false, remember: false);
                 await _session.NewConversationAsync(parentId: c.Id);
             });
-            Act("", "Rename", Rename);
-            Act("", kids > 0 ? "Archive, with the pages under it" : "Archive (it stays under Archived)", async () =>
+            Act("\uE70F", "Rename", Rename);
+            Act("\uE7B8", kids > 0 ? "Archive, with the pages under it" : "Archive (it stays under Archived)", async () =>
             {
                 _armedDelete = null;
                 await _session.ArchiveConversationAsync(c.Id, true);
@@ -898,14 +922,14 @@ public sealed partial class MainPage : Page, IPageView
         {
             // Only a page archived itself comes back; the pages under it go with it.
             if (depth == 0)
-                Act("", "Back to the contents", async () =>
+                Act("\uE7A7", "Back to the contents", async () =>
                 {
                     _armedDelete = null;
                     await _session.ArchiveConversationAsync(c.Id, false);
                     RenderConversations();
                 });
-            Act("", "Rename", Rename);
-            var delete = Act("", armed ? "Tap again to delete this page for good" + (kids > 0 ? ", with the pages under it" : "") : "Delete for good", async () =>
+            Act("\uE70F", "Rename", Rename);
+            var delete = Act("\uE74D", armed ? "Tap again to delete this page for good" + (kids > 0 ? ", with the pages under it" : "") : "Delete for good", async () =>
             {
                 if (_armedDelete != c.Id)
                 {
