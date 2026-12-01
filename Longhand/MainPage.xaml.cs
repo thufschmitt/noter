@@ -589,10 +589,10 @@ public sealed partial class MainPage : Page, IPageView
     // ---------- the contents (conversations) ----------
 
     // Every page of the notebook is a conversation. The contents list them as a ruled index, sub-pages indented under theirs.
-    const double PanelWidth = 300, DockAt = 900, RowHeight = 36, Indent = 22;
+    const double PanelDefault = 300, PanelMin = 200, DockAt = 900, RowHeight = 36, Indent = 22;
     readonly StackPanel _conversationList = new();
     readonly TextBlock _contentsTitle = new() { Text = "CONTENTS", FontSize = 13, FontWeight = Windows.UI.Text.FontWeights.SemiBold, CharacterSpacing = 60, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
-    readonly Button _archiveBack = new(), _foldContents = new(), _swapSide = new(), _newPage = new(), _archivedToggle = new();
+    readonly Button _archiveBack = new(), _swapSide = new(), _newPage = new(), _archivedToggle = new();
     string? _armedDelete, _renaming, _dragId;
     bool _showArchived, _contentsOpen, _wasWide, _placed;
 
@@ -612,6 +612,59 @@ public sealed partial class MainPage : Page, IPageView
 
     bool Wide => Root.ActualWidth >= DockAt;
 
+    /// <summary>How wide the contents are, as last pulled, kept for next time.</summary>
+    static double PanelWidthSetting
+    {
+        get => Windows.Storage.ApplicationData.Current.LocalSettings.Values["ContentsWidth"] is double w ? w : PanelDefault;
+        set => Windows.Storage.ApplicationData.Current.LocalSettings.Values["ContentsWidth"] = value;
+    }
+
+    double _panelWidth = PanelWidthSetting;
+    double PanelMax => Math.Max(PanelMin, Math.Min(640, Root.ActualWidth * 0.6));
+    // On a narrow window they come over the page, and leave a strip of it showing.
+    double PanelWidthNow => Math.Min(Math.Max(PanelMin, Math.Min(PanelMax, _panelWidth)), Wide ? double.MaxValue : Root.ActualWidth * 0.86);
+
+    // The pull tab: a tap opens or folds the contents; pulling it sideways sets how wide they are (and opens them).
+    (uint Pointer, double X, double From, bool Moved)? _pull;
+    DateTime _pulledAt;
+
+    void SetUpPullTab()
+    {
+        PullTab.Click += (_, _) => { if ((DateTime.UtcNow - _pulledAt).TotalMilliseconds > 150) ShowContents(!_contentsOpen); };
+        // The button takes the pointer for itself, so these listen to what it has already handled too.
+        PullTab.AddHandler(PointerPressedEvent, new PointerEventHandler((_, e) =>
+        {
+            _pull = (e.Pointer.PointerId, e.GetCurrentPoint(Root).Position.X, _contentsOpen ? PanelWidthNow : 0, false);
+            PullTab.CapturePointer(e.Pointer);
+        }), true);
+        PullTab.AddHandler(PointerMovedEvent, new PointerEventHandler((_, e) => Safe(() =>
+        {
+            if (_pull is not { } p || p.Pointer != e.Pointer.PointerId) return;
+            double x = e.GetCurrentPoint(Root).Position.X;
+            if (!p.Moved && Math.Abs(x - p.X) < 6) return;
+            if (!p.Moved)
+            {
+                _pull = p with { Moved = true };
+                if (!_contentsOpen) { _contentsOpen = true; if (Wide) ContentsFolded = false; }
+            }
+            // The edge follows the pointer, wherever on the tab it was taken.
+            _panelWidth = Math.Max(PanelMin, Math.Min(PanelMax, p.From + (ContentsOnRight ? p.X - x : x - p.X)));
+            PlaceContents();
+        })), true);
+        void End(PointerRoutedEventArgs e)
+        {
+            if (_pull is not { } p || p.Pointer != e.Pointer.PointerId) return;
+            _pull = null;
+            PullTab.ReleasePointerCapture(e.Pointer);
+            if (!p.Moved) return; // a tap: the click opens or folds them
+            _pulledAt = DateTime.UtcNow;
+            PanelWidthSetting = _panelWidth;
+            RenderConversations();
+        }
+        PullTab.AddHandler(PointerReleasedEvent, new PointerEventHandler((_, e) => Safe(() => End(e))), true);
+        PullTab.AddHandler(PointerCaptureLostEvent, new PointerEventHandler((_, e) => Safe(() => End(e))), true);
+    }
+
     void BuildContents()
     {
         Button Tool(Button b, string glyph, string tip)
@@ -627,14 +680,11 @@ public sealed partial class MainPage : Page, IPageView
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.Children.Add(Tool(_archiveBack, "\uE76B", "Back to the contents"));
         Grid.SetColumn(Tool(_swapSide, "\uE8AB", "Move the contents to the other side"), 2);
         head.Children.Add(_swapSide);
         Grid.SetColumn(_contentsTitle, 1);
         head.Children.Add(_contentsTitle);
-        Grid.SetColumn(Tool(_foldContents, "\uE892", "Fold the contents away"), 3);
-        head.Children.Add(_foldContents);
         _contentsTitle.Foreground = _muted;
 
         _newPage.Content = new TextBlock { Text = "+ new page", FontFamily = _handFont, FontSize = 21 };
@@ -679,7 +729,6 @@ public sealed partial class MainPage : Page, IPageView
         Grid.SetRow(_archivedToggle, 2);
         layout.Children.Add(_archivedToggle);
         ContentsPanel.Child = layout;
-        ContentsPanel.Width = PanelWidth;
         ContentsPanel.Background = _paper;
         ContentsPanel.BorderBrush = _trayLine;
         PullTab.Background = _tray;
@@ -687,8 +736,7 @@ public sealed partial class MainPage : Page, IPageView
         PullTab.Foreground = _muted;
 
         ConversationsButton.Click += (_, _) => ShowContents(!_contentsOpen);
-        PullTab.Click += (_, _) => ShowContents(true);
-        _foldContents.Click += (_, _) => ShowContents(false);
+        SetUpPullTab();
         _swapSide.Click += (_, _) =>
         {
             ContentsOnRight = !ContentsOnRight;
@@ -729,7 +777,10 @@ public sealed partial class MainPage : Page, IPageView
         _wasWide = wide;
         bool docked = _contentsOpen && wide, changed = ContentsPanel.Visibility != (_contentsOpen ? Visibility.Visible : Visibility.Collapsed);
         ContentsPanel.Visibility = _contentsOpen ? Visibility.Visible : Visibility.Collapsed;
-        PullTab.Visibility = _contentsOpen ? Visibility.Collapsed : Visibility.Visible;
+        // The pull tab stays: on the window's edge while they are folded, on theirs while open.
+        PullTab.Visibility = Visibility.Visible;
+        double width = PanelWidthNow;
+        ContentsPanel.Width = width;
         Scrim.Visibility = _contentsOpen && !wide ? Visibility.Visible : Visibility.Collapsed;
         // On whichever side was chosen; the page, and the bars centred on it, make room on that side.
         bool right = ContentsOnRight;
@@ -738,10 +789,13 @@ public sealed partial class MainPage : Page, IPageView
         ContentsPanel.BorderThickness = right ? new Thickness(1, 0, 0, 0) : new Thickness(0, 0, 1, 0);
         PullTab.CornerRadius = right ? new CornerRadius(10, 0, 0, 10) : new CornerRadius(0, 10, 10, 0);
         PullTab.BorderThickness = right ? new Thickness(1, 1, 0, 1) : new Thickness(0, 1, 1, 1);
-        PullTab.Content = new FontIcon { Glyph = right ? "\uE76B" : "\uE76C", FontSize = 12 };
-        _foldContents.Content = new FontIcon { Glyph = right ? "\uE893" : "\uE892", FontSize = 13 };
+        // Its arrow points the way it would move them: out when folded, back in when open.
+        PullTab.Content = new FontIcon { Glyph = right != _contentsOpen ? "\uE76B" : "\uE76C", FontSize = 12 };
+        double edge = _contentsOpen ? width : 0;
+        PullTab.Margin = right ? new Thickness(0, 0, edge, 0) : new Thickness(edge, 0, 0, 0);
+        ToolTipService.SetToolTip(PullTab, _contentsOpen ? "Fold the contents away (pull to make them wider or narrower)" : "Show the contents (pull to set how wide)");
         ToolTipService.SetToolTip(_swapSide, right ? "Move the contents to the left" : "Move the contents to the right");
-        double room = docked ? PanelWidth : 0, left = right ? 0 : room, rightRoom = right ? room : 0;
+        double room = docked ? width : 0, left = right ? 0 : room, rightRoom = right ? room : 0;
         Scroller.Margin = new Thickness(left, 0, rightRoom, 0);
         Tray.Margin = new Thickness(12 + left, 0, 12 + rightRoom, 16);
         TypeBar.Margin = new Thickness(12 + left, 0, 12 + rightRoom, 76);

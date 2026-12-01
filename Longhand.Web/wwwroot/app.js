@@ -1206,7 +1206,9 @@ function placeContents() {
     if (docked && layout()) send({ t: 'width', width: sheetWidth });
   }
   $('contents').hidden = !contentsOpen;
-  $('pullTab').hidden = contentsOpen || calendarMode;
+  $('pullTab').hidden = calendarMode;
+  document.body.classList.toggle('open', contentsOpen);
+  $('pullTab').title = $('pullTab').ariaLabel = contentsOpen ? 'Fold the contents away' : 'Show the contents';
   $('scrim').hidden = !contentsOpen || wide.matches;
   $('conversations').classList.toggle('on', contentsOpen);
   if (document.body.classList.contains('docked') !== docked) {
@@ -1421,8 +1423,48 @@ $('conversationList').addEventListener('touchmove', e => { if (drag?.live) e.pre
 $('conversationList').addEventListener('contextmenu', e => { if (e.target.closest('.entry')) e.preventDefault(); });
 
 $('conversations').onclick = () => showContents(!contentsOpen);
-$('pullTab').onclick = () => showContents(true);
-$('foldContents').onclick = () => showContents(false);
+// The pull tab: a tap opens or folds the contents; pulling it sideways sets how wide they are (and opens them). The width is kept.
+const PANEL_MIN = 200, PANEL_DEFAULT = 300;
+const panelMax = () => Math.max(PANEL_MIN, Math.min(640, innerWidth * 0.6));
+let panelWidth = (() => { try { return +localStorage.getItem('longhand.contentsWidth') || PANEL_DEFAULT; } catch { return PANEL_DEFAULT; } })();
+function setPanelWidth(w) {
+  panelWidth = Math.round(Math.max(PANEL_MIN, Math.min(panelMax(), w)));
+  document.documentElement.style.setProperty('--panel', panelWidth + 'px');
+}
+setPanelWidth(panelWidth);
+let tabPull = null, pulledAt = 0;
+$('pullTab').addEventListener('click', () => { if (performance.now() - pulledAt > 120) showContents(!contentsOpen); });
+$('pullTab').addEventListener('pointerdown', e => {
+  if (e.button > 0) return;
+  tabPull = { id: e.pointerId, x: e.clientX, moved: false, from: contentsOpen ? panelWidth : 0 };
+  $('pullTab').setPointerCapture(e.pointerId);
+  e.preventDefault();
+});
+$('pullTab').addEventListener('pointermove', e => {
+  if (!tabPull || e.pointerId !== tabPull.id) return;
+  if (!tabPull.moved && Math.abs(e.clientX - tabPull.x) < 6) return;
+  if (!tabPull.moved) {
+    tabPull.moved = true;
+    document.body.classList.add('resizing');
+    if (!contentsOpen) showContents(true);
+  }
+  // The edge follows the pointer, wherever on the tab it was taken.
+  setPanelWidth(tabPull.from + (sideRight ? tabPull.x - e.clientX : e.clientX - tabPull.x));
+  if (!tabPull.frame) tabPull.frame = requestAnimationFrame(() => { tabPull && (tabPull.frame = 0); layout(); });
+});
+function endPull(e) {
+  if (!tabPull || e.pointerId !== tabPull.id) return;
+  const was = tabPull;
+  tabPull = null;
+  document.body.classList.remove('resizing');
+  if (!was.moved) return; // a tap: the click that follows opens or folds them
+  pulledAt = performance.now();
+  try { localStorage.setItem('longhand.contentsWidth', String(panelWidth)); } catch { }
+  if (layout()) send({ t: 'width', width: sheetWidth });
+}
+$('pullTab').addEventListener('pointerup', endPull);
+$('pullTab').addEventListener('pointercancel', endPull);
+addEventListener('resize', () => setPanelWidth(panelWidth));
 $('swapSide').onclick = () => {
   sideRight = !sideRight;
   try { localStorage.setItem('longhand.contentsSide', sideRight ? 'right' : 'left'); } catch { }

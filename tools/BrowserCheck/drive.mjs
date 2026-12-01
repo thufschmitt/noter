@@ -323,10 +323,24 @@ await evaluate(`document.getElementById('swapSide').click()`);
 check('the contents can move to the right, the page making room on that side', await until(`document.body.classList.contains('right') && document.getElementById('contents').getBoundingClientRect().right === innerWidth && document.getElementById('scroller').getBoundingClientRect().left === 0 && document.getElementById('scroller').getBoundingClientRect().right <= innerWidth - 300`));
 await sleep(300);
 await shot('9a-right');
+check('on the right, the pull tab sits on their left edge', await evaluate(`Math.round(document.getElementById('pullTab').getBoundingClientRect().right) === Math.round(document.getElementById('contents').getBoundingClientRect().left)`));
 await evaluate(`document.getElementById('swapSide').click()`);
 check('and back to the left', await until(`!document.body.classList.contains('right') && document.getElementById('contents').getBoundingClientRect().left === 0`));
-await evaluate(`document.getElementById('foldContents').click()`);
-check('folded away, the page takes the width back and only the pull tab stays', await until(`document.getElementById('contents').hidden && !document.getElementById('pullTab').hidden && !document.body.classList.contains('docked') && document.getElementById('scroller').getBoundingClientRect().left === 0`));
+check('while open, the pull tab sits on the edge of the contents', await evaluate(`!document.getElementById('pullTab').hidden && Math.round(document.getElementById('pullTab').getBoundingClientRect().left) === Math.round(document.getElementById('contents').getBoundingClientRect().right)`));
+// Pulling the tab sets how wide the contents are, and the page makes room.
+const tab = JSON.parse(await evaluate(`(() => { const r = document.getElementById('pullTab').getBoundingClientRect(); return JSON.stringify([r.left + r.width / 2, r.top + r.height / 2]); })()`));
+await mouse('mousePressed', tab[0], tab[1]);
+for (let i = 1; i <= 6; i++) { await mouse('mouseMoved', tab[0] + 20 * i, tab[1]); await sleep(16); }
+await mouse('mouseReleased', tab[0] + 120, tab[1]);
+check('pulling the tab widens the contents, and the page moves over', await until(`Math.abs(document.getElementById('contents').getBoundingClientRect().width - 420) < 3 && Math.abs(document.getElementById('scroller').getBoundingClientRect().left - 420) < 3 && !document.getElementById('contents').hidden`));
+check('a pull is not a tap: they stay open, at that width after a reload too', await evaluate(`localStorage.getItem('longhand.contentsWidth') === '420'`));
+await mouse('mousePressed', tab[0] + 120, tab[1]);
+for (let i = 1; i <= 6; i++) { await mouse('mouseMoved', tab[0] + 120 - 20 * i, tab[1]); await sleep(16); }
+await mouse('mouseReleased', tab[0], tab[1]);
+await until(`Math.abs(document.getElementById('contents').getBoundingClientRect().width - 300) < 3`);
+await sleep(300);
+await evaluate(`document.getElementById('pullTab').click()`);
+check('the pull tab folds them away: the page takes the width back and the tab moves to the window\'s edge', await until(`document.getElementById('contents').hidden && !document.getElementById('pullTab').hidden && document.getElementById('pullTab').getBoundingClientRect().left === 0 && !document.body.classList.contains('docked') && document.getElementById('scroller').getBoundingClientRect().left === 0`));
 await sleep(300);
 await shot('9b-folded');
 await call('Page.reload');

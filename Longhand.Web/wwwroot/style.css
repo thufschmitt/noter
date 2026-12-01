@@ -54,8 +54,8 @@ button.accent:hover:not(:disabled) { background: var(--accent); filter: brightne
 #toast { position: fixed; z-index: 11; left: 50%; bottom: 76px; transform: translateX(-50%); max-width: min(92vw, 520px); padding: 10px 14px; border-radius: 10px; background: var(--tray); border: 1px solid var(--trayline); box-shadow: 0 4px 18px rgba(0, 0, 0, .18); font-size: 13px; }
 
 /* The contents: a ruled index sheet of the notebook, in the same hand as the model's notes. */
-:root { --panel: 300px; }
-#contents { position: fixed; z-index: 13; top: 0; bottom: 0; left: 0; width: var(--panel); display: flex; flex-direction: column; background: var(--paper); border-right: 1px solid var(--trayline); padding: 14px 10px 12px 14px; padding-left: max(14px, env(safe-area-inset-left, 0px)); }
+:root { --panel: 300px; --edge: var(--panel); }
+#contents { position: fixed; z-index: 13; top: 0; bottom: 0; left: 0; width: var(--edge); display: flex; flex-direction: column; background: var(--paper); border-right: 1px solid var(--trayline); padding: 14px 10px 12px 14px; padding-left: max(14px, env(safe-area-inset-left, 0px)); }
 #contents[hidden], #pullTab[hidden], #scrim[hidden], #crumbs[hidden] { display: none; }
 #contents .head { display: flex; align-items: center; gap: 4px; height: 44px; font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: .08em; }
 #contents .head span { flex: 1; padding-left: 4px; }
@@ -91,11 +91,18 @@ button.accent:hover:not(:disabled) { background: var(--accent); filter: brightne
 .entry.drop-before::before { top: -1px; }
 .entry.drop-after::after { bottom: -1px; }
 #conversationList.drop-end { box-shadow: inset 0 -2px 0 var(--claude); }
-#pullTab { position: fixed; z-index: 12; left: 0; top: 50%; transform: translateY(-50%); width: 24px; height: 76px; padding: 0; display: grid; place-items: center; border-left: 0; border-radius: 0 10px 10px 0; background: var(--tray); color: var(--muted); box-shadow: 0 2px 10px rgba(0, 0, 0, .12); padding-left: env(safe-area-inset-left, 0px); }
+/* The pull tab: on the window's edge when the contents are folded, on theirs when open, and it opens or folds them. */
+#pullTab { position: fixed; z-index: 14; left: 0; top: 50%; transform: translateY(-50%); width: 24px; height: 76px; padding: 0; display: grid; place-items: center; border-left: 0; border-radius: 0 10px 10px 0; background: var(--tray); color: var(--muted); box-shadow: 0 2px 10px rgba(0, 0, 0, .12); padding-left: env(safe-area-inset-left, 0px); }
 #pullTab svg { width: 16px; height: 16px; }
+#pullTab { cursor: ew-resize; touch-action: none; }
+body.resizing, body.resizing * { cursor: ew-resize !important; user-select: none; }
+body.open #pullTab { left: var(--edge); }
+body.open #pullTab svg { transform: scaleX(-1); }
+body.right.open #pullTab { left: auto; right: var(--edge); }
+body.right.open #pullTab svg { transform: none; }
 /* The contents on the right instead. */
 body.right #contents { left: auto; right: 0; border-right: 0; border-left: 1px solid var(--trayline); padding-left: 14px; padding-right: max(10px, env(safe-area-inset-right, 0px)); }
-body.right #contents .head #foldContents svg, body.right #pullTab svg { transform: scaleX(-1); }
+body.right #pullTab svg { transform: scaleX(-1); }
 body.right #pullTab { left: auto; right: 0; border-left: 1px solid var(--trayline); border-right: 0; border-radius: 10px 0 0 10px; padding-left: 0; padding-right: env(safe-area-inset-right, 0px); }
 #scrim { position: fixed; inset: 0; z-index: 12; background: rgba(0, 0, 0, .28); }
 /* Docked on a wide window: the page moves over, and the tray stays centred under it. */
@@ -107,7 +114,8 @@ body.right #pullTab { left: auto; right: 0; border-left: 1px solid var(--traylin
 }
 @media (max-width: 899px) { body.right #contents { box-shadow: -4px 0 24px rgba(0, 0, 0, .2); } }
 @media (max-width: 899px) {
-  #contents { width: min(var(--panel), 86vw); box-shadow: 4px 0 24px rgba(0, 0, 0, .2); }
+  :root { --edge: min(var(--panel), 86vw); }
+  #contents { box-shadow: 4px 0 24px rgba(0, 0, 0, .2); }
 }
 /* Where the open page is, in its header: the pages above it can be tapped. */
 #crumbs { position: absolute; top: 14px; left: 70px; right: 170px; z-index: 4; display: flex; align-items: center; flex-wrap: nowrap; overflow: hidden; font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: .08em; text-transform: uppercase; pointer-events: none; white-space: nowrap; }
