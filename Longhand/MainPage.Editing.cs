@@ -496,8 +496,14 @@ public sealed partial class MainPage
                 chosen = inside;
             }
         }
+        ClearInkSelection();
         if (best is not null) Select(best, chosen);
-        else ClearSelection();
+        else
+        {
+            // No part of a layout in the loop: it takes your own strokes instead.
+            ClearSelection();
+            SelectInk(points);
+        }
     }
 
     // ---------- dragging ----------

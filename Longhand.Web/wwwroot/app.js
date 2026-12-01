@@ -132,8 +132,9 @@ function redraw() {
   const from = scroller.scrollTop - 10, to = from + scroller.clientHeight + 20, color = inkColor();
   for (const s of strokes.values()) {
     const b = bounds(s);
-    if (b.bottom >= from && b.top <= to) paintStroke(inkCtx, s.pts, color);
+    if (b.bottom >= from && b.top <= to) paintStroke(inkCtx, s.pts, inkSel?.has(s.id) ? claudeColor() : color);
   }
+  paintInkSelection();
 }
 scroller.addEventListener('scroll', redraw, { passive: true });
 
@@ -188,6 +189,7 @@ inkCanvas.addEventListener('pointerdown', e => {
     const grab = selection && grabAt(p);
     if (grab) { startEdit(e, grab, p); e.preventDefault(); return; }
     if (selection) clearSelection(); // writing elsewhere puts the selection away
+    clearInk();
   }
   if (wipe) {
     active = { id: e.pointerId, mode: 'erase', erased: [] };
@@ -436,8 +438,123 @@ function lassoSelect(poly) {
     }
     if (els.length > 0 && (!best || els.length > best.els.length)) best = { d, els };
   });
-  if (best) select(best.d, best.els); else clearSelection();
+  if (best) { select(best.d, best.els); return; }
+  clearSelection();
+  // No part of a layout in the loop: it takes your own strokes instead, those mostly inside it.
+  const ids = [];
+  for (const st of strokes.values()) {
+    const step = Math.max(1, Math.floor(st.pts.length / 20));
+    let inside = 0, all = 0;
+    for (let i = 0; i < st.pts.length; i += step, all++) if (insidePolygon(st.pts[i][0], st.pts[i][1], poly)) inside++;
+    if (inside >= all * 0.7) ids.push(st.id);
+  }
+  selectInk(ids);
 }
+
+// ----- your own ink: selected with the lasso, then copied, cut, deleted, or pasted (here or on another page) -----
+
+// On the clipboard, ink is text that starts with this, then the strokes as JSON (where they were, so a paste can land near).
+const INK_MARK = 'longhand-ink:';
+let inkSel = null;   // the ids of the selected strokes
+
+function selectInk(ids) {
+  inkSel = ids.length > 0 ? new Set(ids) : null;
+  if (inkSel) toast(`${ids.length} stroke${ids.length === 1 ? '' : 's'} selected: Ctrl+C copies, Ctrl+X cuts, Delete deletes.`, 2.5);
+  redraw();
+}
+function clearInk() { if (inkSel) { inkSel = null; redraw(); } }
+function inkBox(ids) {
+  const box = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+  for (const id of ids) {
+    const st = strokes.get(id);
+    if (!st) continue;
+    const b = bounds(st);
+    box.left = Math.min(box.left, b.left); box.top = Math.min(box.top, b.top);
+    box.right = Math.max(box.right, b.right); box.bottom = Math.max(box.bottom, b.bottom);
+  }
+  return box;
+}
+function paintInkSelection() {
+  if (!inkSel) return;
+  for (const id of inkSel) if (!strokes.has(id)) inkSel.delete(id);
+  if (inkSel.size === 0) { inkSel = null; return; }
+  const b = inkBox(inkSel);
+  inkCtx.save();
+  inkCtx.setLineDash([6, 5]);
+  inkCtx.lineWidth = 1.5;
+  inkCtx.strokeStyle = claudeColor();
+  inkCtx.strokeRect(b.left - 8, b.top - 8, b.right - b.left + 16, b.bottom - b.top + 16);
+  inkCtx.restore();
+}
+function inkText(ids) {
+  const list = [...ids].map(id => strokes.get(id)).filter(Boolean).map(st => st.pts);
+  return INK_MARK + JSON.stringify({ v: 1, box: inkBox(ids), strokes: list });
+}
+function deleteInk() {
+  if (!inkSel) return;
+  const ids = [...inkSel];
+  for (const id of ids) strokes.delete(id);
+  inkSel = null;
+  send({ t: 'erase', ids });
+  redraw();
+}
+// Pasted ink lands where it was if that is in view, or else at the same distance from the margin near the top of what is in
+// view; if ink just like it is already there (its original, or an earlier paste), it moves down and right until it isn't hidden.
+// It then counts as new writing, and is left selected.
+function pasteInk(text) {
+  let data;
+  try { data = JSON.parse(text.slice(INK_MARK.length)); } catch { return false; }
+  if (!data || !Array.isArray(data.strokes) || !data.box || !Array.isArray(data.strokes[0])) return false;
+  const top = scroller.scrollTop, bottom = top + scroller.clientHeight;
+  const inView = data.box.top >= top + 20 && data.box.bottom <= bottom - 100;
+  let dx = 0, dy = inView ? 0 : top + 140 - data.box.top;
+  const first = data.strokes[0], start = first[0], end = first[first.length - 1];
+  const taken = (ox, oy) => [...strokes.values()].some(st => st.pts.length === first.length
+    && Math.abs(st.pts[0][0] - (start[0] + ox)) < 1 && Math.abs(st.pts[0][1] - (start[1] + oy)) < 1
+    && Math.abs(st.pts[st.pts.length - 1][0] - (end[0] + ox)) < 1 && Math.abs(st.pts[st.pts.length - 1][1] - (end[1] + oy)) < 1);
+  for (let i = 0; i < 50 && taken(dx, dy); i++) { dx += 24; dy += 24; }
+  const maxX = sheetWidth - 10, ids = [];
+  for (const pts of data.strokes.slice(0, 2000)) {
+    if (!Array.isArray(pts) || pts.length === 0) continue;
+    const moved = pts.slice(0, 5000).filter(q => Array.isArray(q) && isFinite(q[0]) && isFinite(q[1]))
+      .map(q => [Math.max(0, Math.min(maxX, Math.round((q[0] + dx) * 10) / 10)), Math.max(0, Math.round((q[1] + dy) * 10) / 10)]);
+    if (moved.length === 0) continue;
+    const stroke = { id: ++maxId, pts: moved.length === 1 ? [moved[0], [moved[0][0] + 0.1, moved[0][1]]] : moved };
+    strokes.set(stroke.id, stroke);
+    send({ t: 'stroke', stroke });
+    ids.push(stroke.id);
+  }
+  if (ids.length === 0) return false;
+  clearSelection();
+  inkSel = new Set(ids);
+  updateHeight();
+  redraw();
+  return true;
+}
+const typingTarget = e => e.target.closest?.('input, textarea, dialog, [contenteditable]');
+document.addEventListener('copy', e => {
+  if (typingTarget(e) || !inkSel) return;
+  const text = inkText(inkSel);
+  e.clipboardData.setData('text/plain', text);
+  e.preventDefault();
+  toast('Copied.', 1.5);
+});
+document.addEventListener('cut', e => {
+  if (typingTarget(e) || !inkSel) return;
+  const text = inkText(inkSel);
+  e.clipboardData.setData('text/plain', text);
+  e.preventDefault();
+  deleteInk();
+});
+// Pasting on the page: ink copied in Longhand comes back as ink; any other text becomes a typed note, as if typed in the box.
+document.addEventListener('paste', e => {
+  if (typingTarget(e) || calendarMode) return;
+  const text = e.clipboardData?.getData('text/plain') ?? '';
+  e.preventDefault();
+  if (text.startsWith(INK_MARK)) { if (!pasteInk(text)) toast('That ink couldn\'t be pasted.'); return; }
+  if (text.trim()) { send({ t: 'type', text: text.trim().slice(0, 4000) }); return; }
+  toast('Only text, and ink copied in Longhand, can be pasted on the page.');
+});
 
 // ----- moving, turning, resizing and deleting -----
 
@@ -781,6 +898,7 @@ const handlers = {
     $('dayToday').disabled = m.today;
   },
   page(m) {
+    inkSel = null;
     strokes.clear();
     for (const s of m.strokes) strokes.set(s.id, s);
     maxId = Math.max(maxId, m.maxId);
@@ -1039,6 +1157,8 @@ document.addEventListener('keydown', e => {
   if (e.target.closest && e.target.closest('dialog, input, textarea')) return;
   if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); send({ t: 'undo' }); }
   else if (selection && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); deleteSelection(); }
+  else if (inkSel && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); deleteInk(); }
+  else if (inkSel && e.key === 'Escape') clearInk();
   else if (selection && e.key === 'Escape') clearSelection();
   else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); send({ t: 'ask' }); }
   else if (calendarMode && !selection && e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); send({ t: 'day', delta: e.key === 'ArrowLeft' ? -1 : 1 }); }

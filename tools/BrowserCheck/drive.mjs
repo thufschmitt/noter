@@ -343,6 +343,32 @@ await evaluate(`document.querySelectorAll('#conversationList .entry .open')[1].c
 check('picking a page there opens it and puts the contents away', await until(`document.getElementById('contents').hidden && conversationState.path.length === 2`));
 await call('Emulation.setDeviceMetricsOverride', { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
 
+// ----- The clipboard: your own ink, lassoed, copied, deleted and pasted back; text pasted becomes a typed note -----
+await evaluate(`document.getElementById('newConversation').click()`);
+await until(`document.querySelectorAll('.note').length === 0 && strokes.size === 0`);
+const ix = await evaluate(`document.getElementById('sheet').getBoundingClientRect().left`);
+await stroke([[ix + 120, 200], [ix + 160, 230], [ix + 200, 200]]);
+await stroke([[ix + 220, 200], [ix + 220, 240]]);
+await until(`strokes.size === 2`);
+const inkLoop = [[ix + 90, 170], [ix + 260, 170], [ix + 260, 260], [ix + 90, 260], [ix + 90, 172]];
+await barrel('mousePressed', ...inkLoop[0]);
+for (const q of inkLoop.slice(1)) { await barrel('mouseMoved', ...q); await sleep(16); }
+await barrel('mouseReleased', ...inkLoop[inkLoop.length - 1]);
+check('the lasso around your own writing selects it', await until(`inkSel && inkSel.size === 2`));
+await shot('10-ink-selected');
+const inkCopied = await evaluate(`(() => { const dt = new DataTransfer(); document.dispatchEvent(new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true })); return dt.getData('text/plain'); })()`);
+check('copying puts the ink on the clipboard', inkCopied.startsWith('longhand-ink:') && JSON.parse(inkCopied.slice(13)).strokes.length === 2);
+await key('Delete', 'Delete', 46);
+check('Delete takes the selected ink off the page', await until(`strokes.size === 0 && !inkSel`));
+const pasteOnPage = text => evaluate(`(() => { const dt = new DataTransfer(); dt.setData('text/plain', ${JSON.stringify(text)}); document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); })()`);
+await pasteOnPage(inkCopied);
+check('pasting brings it back, selected, as writing to ask about', await until(`strokes.size === 2 && inkSel && inkSel.size === 2 && state.canAsk`));
+await pasteOnPage(inkCopied);
+check('pasting again adds a copy beside it', await until(`strokes.size === 4`) && await evaluate(`Math.min(...[...strokes.values()].slice(2).map(s => bounds(s).left)) > Math.min(...[...strokes.values()].slice(0, 2).map(s => bounds(s).left))`));
+await shot('10b-ink-pasted');
+await pasteOnPage('Bread, milk, eggs');
+check('pasted text becomes a typed note', await until(`[...document.querySelectorAll('.note.typed')].some(n => n.textContent === 'Bread, milk, eggs')`));
+
 // ----- Longhand Score: a head and its stem written on the staff become a quarter note, the ink comes off, undo takes it back -----
 await call('Page.navigate', { url: pageUrl.replace(/\/?$/, '/') + 'score' });
 check('the score app opens on empty staves', await until(`document.querySelector('#engraving svg') !== null && typeof pending !== 'undefined'`));

@@ -115,6 +115,7 @@ public sealed partial class MainPage : Page, IPageView
     {
         ApplyTheme(recolorInk: false);
         Window.Current.CoreWindow.KeyDown += OnWindowKeyDown;
+        Window.Current.CoreWindow.KeyDown += OnClipboardKeyDown;
         CrashLog.Reported += message => _ = Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
             ShowToast("Something went wrong: " + message + " It's in the crash report (gear button → Copy crash report).", 8));
         await _session.StartAsync();
@@ -505,6 +506,7 @@ public sealed partial class MainPage : Page, IPageView
         {
             NoteInk(args.Strokes);
             ClearSelection();
+            ClearInkSelection();
         });
         _session.StrokesCollected(args.Strokes.Select(s => s.Id).ToList());
     }
@@ -1193,6 +1195,8 @@ public sealed partial class MainPage : Page, IPageView
 
     void IPageView.PageShown()
     {
+        _inkSelected = false;
+        if (_inkFrame is not null) _inkFrame.Visibility = Visibility.Collapsed;
         ApplyTheme(recolorInk: true); // loaded strokes take the current theme's ink colour
         LayoutSheet();
         Scroller.ChangeView(null, 0, null);
