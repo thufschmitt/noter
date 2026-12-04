@@ -1574,7 +1574,7 @@ function setPanelWidth(w) {
   document.documentElement.style.setProperty('--panel', panelWidth + 'px');
 }
 setPanelWidth(panelWidth);
-let tabPull = null, pulledAt = 0;
+let tabPull = null, pulledAt = -Infinity; // when a pull last ended: the click right after it is not a tap (none yet, so a tap just after loading counts)
 $('pullTab').addEventListener('click', () => { if (performance.now() - pulledAt > 120) showContents(!contentsOpen); });
 $('pullTab').addEventListener('pointerdown', e => {
   if (e.button > 0) return;

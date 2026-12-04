@@ -343,8 +343,10 @@ await evaluate(`document.getElementById('pullTab').click()`);
 check('the pull tab folds them away: the page takes the width back and the tab moves to the window\'s edge', await until(`document.getElementById('contents').hidden && !document.getElementById('pullTab').hidden && document.getElementById('pullTab').getBoundingClientRect().left === 0 && !document.body.classList.contains('docked') && document.getElementById('scroller').getBoundingClientRect().left === 0`));
 await sleep(300);
 await shot('9b-folded');
+// The old page is marked, so the checks wait for the reloaded one (the reload returns before the old page is gone).
+await evaluate(`window.beforeReload = true`);
 await call('Page.reload');
-check('it stays folded after a reload', await until(`typeof conversationState !== 'undefined' && conversationState.outline.length === 3 && document.getElementById('contents').hidden && !document.getElementById('pullTab').hidden`));
+check('it stays folded after a reload', await until(`!window.beforeReload && typeof conversationState !== 'undefined' && conversationState.outline.length === 3 && document.getElementById('contents').hidden && !document.getElementById('pullTab').hidden`));
 await evaluate(`document.getElementById('pullTab').click()`);
 check('the pull tab brings it back', await until(`!document.getElementById('contents').hidden && document.body.classList.contains('docked')`));
 await call('Emulation.setDeviceMetricsOverride', { width: 600, height: 800, deviceScaleFactor: 1, mobile: false });
