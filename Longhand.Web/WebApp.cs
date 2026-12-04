@@ -136,22 +136,31 @@ public static class WebApp
         {
             hasSignIn = store.SignIn is not null,
             signInSource = store.SignInSource,
+            hasMistralKey = store.MistralKey is not null,
+            mistralKeySource = store.MistralKeySource,
             version = Version,
             model = store.Model,
-            models = ModelChoice.All.Select(o => new { id = o.Id, label = o.Label }),
+            models = ModelChoice.All.Select(o => new { id = o.Id, label = o.Label, provider = o.Provider == ModelProvider.Mistral ? "mistral" : "chatgpt" }),
         });
 
         app.MapPut("/api/settings", (SettingsChange change) =>
         {
             if (change.Model is not null) store.Model = change.Model;
             if (change.SignOut == true) store.ClearSignIn();
+            if (change.RemoveMistralKey == true) store.ClearMistralKey();
+            if (!string.IsNullOrWhiteSpace(change.MistralKey))
+            {
+                if (MistralService.CleanKey(change.MistralKey) is not { } key)
+                    return Results.BadRequest(new { error = "That doesn't look like a Mistral API key. Copy it from console.mistral.ai (API Keys)." });
+                store.SaveMistralKey(key);
+            }
             if (!string.IsNullOrWhiteSpace(change.SignIn))
             {
                 if (CodexSignIn.Parse(change.SignIn) is not { } signIn)
                     return Results.BadRequest(new { error = "That isn't a ChatGPT sign-in. Paste the whole contents of ~/.codex/auth.json (after signing in to the Codex CLI with ChatGPT)." });
                 store.SaveSignIn(signIn);
             }
-            return Results.Ok(new { hasSignIn = store.SignIn is not null, signInSource = store.SignInSource, model = store.Model });
+            return Results.Ok(new { hasSignIn = store.SignIn is not null, signInSource = store.SignInSource, hasMistralKey = store.MistralKey is not null, model = store.Model });
         });
 
         app.MapGet("/api/symbols", () => store.Symbols().Select(s => new { id = s.Id, name = s.Name, meaning = s.Meaning, hasDrawing = s.HasDrawing }));
@@ -196,6 +205,6 @@ public static class WebApp
         }
     }
 
-    sealed record SettingsChange(string? Model, string? SignIn, bool? SignOut);
+    sealed record SettingsChange(string? Model, string? SignIn, bool? SignOut, string? MistralKey = null, bool? RemoveMistralKey = null);
     sealed record SymbolChange(string? Id, string? Name, string? Meaning, string? Drawing, bool? RemoveDrawing);
 }

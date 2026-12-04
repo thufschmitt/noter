@@ -1001,7 +1001,7 @@ const handlers = {
   },
   dev() { devMode = true; },
   reload() { location.reload(); },
-  needKey: () => openSettings(true),
+  needKey: m => openSettings(m.provider || 'chatgpt'),
   // A typed note couldn't be sent: its words come back into the box.
   typed(m) {
     showTypeBar(true);
@@ -1633,34 +1633,48 @@ const api = async (method, path, body) => {
   return data;
 };
 
+// needKey: 'chatgpt' or 'mistral' when an answer needs that sign-in (the dialog says so and puts the cursor there).
 async function openSettings(needKey) {
   const s = await (await fetch('/api/settings')).json();
   $('keyInput').value = '';
   $('keyInput').placeholder = s.hasSignIn ? 'Signed in. Paste a new auth.json to replace it.' : '{"tokens":{"access_token":"…","refresh_token":"…","account_id":"…"}}';
-  $('keyNote').textContent = s.signInSource === 'environment' ? 'The sign-in comes from the LONGHAND_CODEX_SIGNIN environment variable of the server; one pasted here is used instead.' : needKey ? 'Sign in with ChatGPT to get answers.' : '';
+  $('keyNote').textContent = s.signInSource === 'environment' ? 'The sign-in comes from the LONGHAND_CODEX_SIGNIN environment variable of the server; one pasted here is used instead.' : needKey === 'chatgpt' ? 'Sign in with ChatGPT to get answers.' : '';
   $('removeKey').hidden = s.signInSource !== 'saved';
+  $('mistralKeyInput').value = '';
+  $('mistralKeyInput').placeholder = s.hasMistralKey ? 'A key is saved. Type a new one to replace it.' : 'Your key from console.mistral.ai';
+  $('mistralKeyNote').textContent = s.mistralKeySource === 'environment' ? 'The key comes from the LONGHAND_MISTRAL_API_KEY environment variable of the server; one typed here is used instead.' : needKey === 'mistral' ? 'Add your Mistral API key to get answers from Mistral.' : '';
+  $('removeMistralKey').hidden = s.mistralKeySource !== 'saved';
   $('version').textContent = 'Longhand version ' + s.version;
   const select = $('modelSelect');
   select.textContent = '';
   // The model belongs to the open conversation; the server says which it is with the conversation list.
   const current = conversationState?.model || s.model;
-  for (const m of s.models) select.append(new Option(m.label, m.id, false, m.id === current));
+  // Grouped by who answers, since each needs its own sign-in.
+  const groups = { chatgpt: 'OpenAI, with your ChatGPT sign-in', mistral: 'Mistral, with your API key' };
+  for (const [provider, label] of Object.entries(groups)) {
+    const group = document.createElement('optgroup');
+    group.label = label;
+    for (const m of s.models.filter(m => (m.provider || 'chatgpt') === provider)) group.append(new Option(m.label, m.id, false, m.id === current));
+    if (group.children.length) select.append(group);
+  }
   resetSymbolForm();
   await loadSymbols();
   if (!$('settings').open) $('settings').showModal();
-  if (needKey) $('keyInput').focus();
+  if (needKey) $(needKey === 'mistral' ? 'mistralKeyInput' : 'keyInput').focus();
 }
 $('settingsButton').onclick = () => openSettings(false);
 $('settingsClose').onclick = () => $('settings').close();
 $('removeKey').onclick = async () => { await api('PUT', '/api/settings', { signOut: true }); $('settings').close(); toast('Signed out.'); };
+$('removeMistralKey').onclick = async () => { await api('PUT', '/api/settings', { removeMistralKey: true }); $('settings').close(); toast('The Mistral key is removed.'); };
 $('settingsSave').onclick = async () => {
-  const key = $('keyInput').value.trim();
+  const key = $('keyInput').value.trim(), mistralKey = $('mistralKeyInput').value.trim();
   try {
     if (key) await api('PUT', '/api/settings', { signIn: key });
+    if (mistralKey) await api('PUT', '/api/settings', { mistralKey });
     const model = $('modelSelect').value;
     if (model && model !== conversationState?.model) send({ t: 'model', id: model });
     $('settings').close();
-    if (key) toast('Signed in with ChatGPT.');
+    if (key || mistralKey) toast(key && mistralKey ? 'Signed in with ChatGPT, and the Mistral key is saved.' : key ? 'Signed in with ChatGPT.' : 'The Mistral key is saved.');
   } catch (e) { toast(e.message); }
 };
 

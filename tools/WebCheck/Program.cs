@@ -21,10 +21,11 @@ await using var mcp = new FakeOAuthServer();
 await using var registry = new FakeRegistry();
 await using var cloud = new FakeNextcloud();
 await using var googleApi = new FakeGoogle();
+await using var mistral = new FakeMistral { AskForTool = false, FinalText = "HEARD: bonjour\n---\nBonjour de Mistral." };
 var app = WebApp.Build(new WebOptions
 {
     DataDir = data, Urls = "http://127.0.0.1:0", CodexBaseUrl = api.BaseUrl, CodexRefreshUrl = api.BaseUrl + "/oauth/token", SignIn = api.SignIn.ToJson(),
-    AllowPrivateApps = true, RegistryBaseUrl = registry.BaseUrl, NextcloudPollInterval = TimeSpan.FromMilliseconds(30), GoogleEndpoints = googleApi.Endpoints,
+    MistralBaseUrl = mistral.BaseUrl, AllowPrivateApps = true, RegistryBaseUrl = registry.BaseUrl, NextcloudPollInterval = TimeSpan.FromMilliseconds(30), GoogleEndpoints = googleApi.Endpoints,
 }); 
 await app.StartAsync();
 var url = app.Urls.First().Replace("[::1]", "127.0.0.1");
@@ -62,6 +63,21 @@ try
     var afterPaste = JsonDocument.Parse(await http.GetStringAsync("/api/settings")).RootElement;
     Check("a pasted auth.json is kept, readable only by this user", pasted.IsSuccessStatusCode && afterPaste.GetProperty("signInSource").GetString() == "saved"
         && File.Exists(Path.Combine(data, "chatgpt-signin.json")) && (OperatingSystem.IsWindows() || (File.GetUnixFileMode(Path.Combine(data, "chatgpt-signin.json")) & (UnixFileMode.GroupRead | UnixFileMode.OtherRead)) == 0));
+
+    // ----- the Mistral key -----
+    var noKey = JsonDocument.Parse(await http.GetStringAsync("/api/settings")).RootElement;
+    Check("no Mistral key at first, and the Mistral models are offered as such", !noKey.GetProperty("hasMistralKey").GetBoolean()
+        && noKey.GetProperty("models").EnumerateArray().Any(m => m.GetProperty("id").GetString() == "mistral-large-latest" && m.GetProperty("provider").GetString() == "mistral"));
+    var badKey = await http.SendAsync(Put("/api/settings", """{"mistralKey":"not a key"}"""));
+    Check("something that isn't a Mistral key is refused, saying where to get one", badKey.StatusCode == HttpStatusCode.BadRequest && (await badKey.Content.ReadAsStringAsync()).Contains("console.mistral.ai"));
+    var savedKey = await http.SendAsync(Put("/api/settings", JsonSerializer.Serialize(new { mistralKey = FakeMistral.Key })));
+    var afterKey = JsonDocument.Parse(await http.GetStringAsync("/api/settings")).RootElement;
+    Check("a Mistral key is kept, readable only by this user, and never sent back", savedKey.IsSuccessStatusCode && afterKey.GetProperty("hasMistralKey").GetBoolean() && afterKey.GetProperty("mistralKeySource").GetString() == "saved"
+        && !(await http.GetStringAsync("/api/settings")).Contains(FakeMistral.Key)
+        && (OperatingSystem.IsWindows() || (File.GetUnixFileMode(Path.Combine(data, "mistral-key")) & (UnixFileMode.GroupRead | UnixFileMode.OtherRead)) == 0));
+    await http.SendAsync(Put("/api/settings", """{"removeMistralKey":true}"""));
+    Check("and it can be removed", !JsonDocument.Parse(await http.GetStringAsync("/api/settings")).RootElement.GetProperty("hasMistralKey").GetBoolean() && !File.Exists(Path.Combine(data, "mistral-key")));
+    await http.SendAsync(Put("/api/settings", JsonSerializer.Serialize(new { mistralKey = FakeMistral.Key })));
 
     var wrongOrigin = new ClientWebSocket();
     wrongOrigin.Options.SetRequestHeader("Origin", "http://evil.example");
@@ -137,6 +153,16 @@ try
         await b.SendAsync(new { t = "stroke", stroke = new { id = 11, pts = new[] { new[] { 100.0, 680.0 }, new[] { 200.0, 680.0 } }, pen = "blue" } });
         await b.SendAsync(new { t = "stroke", stroke = new { id = 12, pts = new[] { new[] { 100.0, 700.0 }, new[] { 200.0, 700.0 } }, pen = "yellow" } });
         await b.SendAsync(new { t = "stroke", stroke = new { id = 13, pts = new[] { new[] { 100.0, 720.0 }, new[] { 200.0, 720.0 } }, w = 400.0 } });
+        await Task.Delay(200);
+
+        // ----- a conversation answered by Mistral -----
+        await b.SendAsync(new { t = "model", id = "mistral-large-latest" });
+        Check("the conversation can be switched to a Mistral model", await b.UntilAsync(l => l.Any(m => m.GetProperty("t").GetString() == "conversations" && m.GetProperty("model").GetString() == "mistral-large-latest")));
+        int codexAsks = api.Requests.Count(r => r.Path.EndsWith("/responses"));
+        await b.SendAsync(new { t = "ask" });
+        Check("asking then goes to Mistral, with the key, and its reply is written", await b.UntilAsync(l => l.Any(m => m.GetProperty("t").GetString() == "text" && m.GetProperty("text").GetString() == "Bonjour de Mistral."), 8000)
+            && mistral.Requests.Count == 1 && api.Requests.Count(r => r.Path.EndsWith("/responses")) == codexAsks && mistral.Requests[0].Body.Contains("mistral-large-latest"));
+        await b.SendAsync(new { t = "model", id = "gpt-6.1-sol" });
         await Task.Delay(200);
     }
     await Task.Delay(300);

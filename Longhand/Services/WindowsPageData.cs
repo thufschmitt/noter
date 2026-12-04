@@ -23,6 +23,7 @@ public sealed class WindowsPageData : IPageData, IDayData
     }
 
     public CodexSignIn? SignIn => SignInStore.Load();
+    public string? MistralKey => MistralKeyStore.Load();
 
     public string DefaultModel
     {
@@ -53,7 +54,7 @@ public sealed class WindowsPageData : IPageData, IDayData
     /// them itself); apps whose sign-in can't be renewed or that can't be reached are left out and named. A renewed ChatGPT
     /// sign-in is saved at once, since the old refresh token stops working when it is used.
     /// </summary>
-    public async Task<PreparedAsk> PrepareAskAsync(CodexSignIn signIn, string model, CancellationToken ct)
+    public async Task<PreparedAsk> PrepareAskAsync(CodexSignIn? signIn, string model, CancellationToken ct)
     {
         var tools = new List<IAgentTool>();
         var settings = WindowsSettings.Local;
@@ -66,7 +67,10 @@ public sealed class WindowsPageData : IPageData, IDayData
         tools.AddRange(appTools);
         var legend = await SymbolStore.LegendAsync();
         var hint = DefaultCalendar.Hint(DefaultCalendar.Read(settings), GoogleStore.Book.Connected && GoogleStore.Book.CanWrite, nextcloud is not null);
-        var service = new CodexService(signIn, renewed => { SignInStore.Save(renewed); return Task.CompletedTask; }, model, tools, instructions: hint is null ? null : "- " + hint);
+        var instructions = hint is null ? null : "- " + hint;
+        IModelService service = ModelChoice.ProviderOf(model) == ModelProvider.Mistral
+            ? new MistralService(MistralKeyStore.Load() ?? throw new CodexSignInException("Add your Mistral API key (gear button) to get answers from Mistral."), model, tools, instructions: instructions)
+            : new CodexService(signIn ?? throw new CodexSignInException("Sign in with ChatGPT (gear button) to get answers."), renewed => { SignInStore.Save(renewed); return Task.CompletedTask; }, model, tools, instructions: instructions);
         return new PreparedAsk(service, legend, expired.Concat(unreachable).ToList());
     }
 

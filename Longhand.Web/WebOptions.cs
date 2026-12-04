@@ -15,6 +15,10 @@ public sealed class WebOptions
     public string? CodexRefreshUrl { get; set; }
     /// <summary>A ChatGPT sign-in (the Codex CLI's auth.json) to use until one is pasted into the page; LONGHAND_CODEX_SIGNIN does the same.</summary>
     public string? SignIn { get; set; }
+    /// <summary>A Mistral API key to use until one is typed into the page; LONGHAND_MISTRAL_API_KEY does the same.</summary>
+    public string? MistralKey { get; set; }
+    /// <summary>Only for checks against a fake of Mistral's API (LONGHAND_MISTRAL_URL).</summary>
+    public string? MistralBaseUrl { get; set; }
     /// <summary>Development: serve the page from this folder and reload open tabs when it changes (--www or LONGHAND_WWW).</summary>
     public string? WwwRoot { get; set; }
     /// <summary>Only for checks: lets apps on this machine be added (they must be public https otherwise).</summary>
@@ -38,6 +42,7 @@ public sealed class WebOptions
         if (System.Environment.GetEnvironmentVariable("LONGHAND_WWW") is { Length: > 0 } www) o.WwwRoot = www;
         if (System.Environment.GetEnvironmentVariable("LONGHAND_URLS") is { Length: > 0 } urls) o.Urls = urls;
         if (System.Environment.GetEnvironmentVariable("LONGHAND_CODEX_URL") is { Length: > 0 } codex) o.CodexBaseUrl = codex;
+        if (System.Environment.GetEnvironmentVariable("LONGHAND_MISTRAL_URL") is { Length: > 0 } mistral) o.MistralBaseUrl = mistral;
         if (System.Environment.GetEnvironmentVariable("LONGHAND_CODEX_REFRESH_URL") is { Length: > 0 } refresh) o.CodexRefreshUrl = refresh;
         for (int i = 0; i < args.Length; i++)
         {

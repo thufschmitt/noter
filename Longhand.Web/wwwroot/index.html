@@ -107,10 +107,14 @@
 
 <dialog id="settings">
   <h2>Settings</h2>
-  <p class="note-text">Longhand sends your handwriting to OpenAI's models through your ChatGPT subscription, the way the Codex CLI does. Sign in to the Codex CLI with ChatGPT, then paste the contents of ~/.codex/auth.json here. The sign-in stays on the server this page came from. This uses ChatGPT's private Codex service: it may stop working without notice. Longhand renews the sign-in when it runs out, after which the Codex CLI's copy stops working (and the other way round), so you may have to sign in there again.</p>
+  <p class="note-text">Longhand answers with OpenAI's models through your ChatGPT subscription, or with Mistral's through your Mistral API key: choose under Model. For OpenAI's, it sends your handwriting the way the Codex CLI does. Sign in to the Codex CLI with ChatGPT, then paste the contents of ~/.codex/auth.json here. The sign-in stays on the server this page came from. This uses ChatGPT's private Codex service: it may stop working without notice. Longhand renews the sign-in when it runs out, after which the Codex CLI's copy stops working (and the other way round), so you may have to sign in there again.</p>
   <label for="keyInput">ChatGPT sign-in (auth.json)</label>
   <textarea id="keyInput" rows="3" autocomplete="off" spellcheck="false" placeholder='{"tokens":{"access_token":"…","refresh_token":"…","account_id":"…"}}'></textarea>
   <p id="keyNote" class="note-text"></p>
+  <label for="mistralKeyInput">Mistral API key</label>
+  <input id="mistralKeyInput" type="password" autocomplete="off" spellcheck="false">
+  <p class="note-text">For the Mistral models: create a key at console.mistral.ai (API Keys). Your handwriting then goes to Mistral, billed to that key, and the key stays on the server this page came from. Mistral's models can't search the web here.</p>
+  <p id="mistralKeyNote" class="note-text"></p>
   <label for="modelSelect">Model for this conversation</label>
   <select id="modelSelect"></select>
   <p class="note-text">Each conversation keeps its own model. New ones start with the one you chose last.</p>
@@ -136,6 +140,7 @@
   <p id="version" class="note-text"></p>
   <div class="buttons end">
     <button id="removeKey" type="button" hidden>Sign out</button>
+    <button id="removeMistralKey" type="button" hidden>Remove Mistral key</button>
     <button id="settingsClose" type="button">Cancel</button>
     <button id="settingsSave" type="button" class="accent">Save</button>
   </div>

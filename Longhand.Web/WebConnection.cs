@@ -433,9 +433,9 @@ public sealed class WebConnection : IPageView, IPageData, IDayData
 
     // ---------- IPageView: messages ----------
 
-    public Task<CodexSignIn?> RequestSignInAsync()
+    public Task<CodexSignIn?> RequestSignInAsync(ModelProvider provider = ModelProvider.ChatGpt)
     {
-        Send("needKey");
+        Send("needKey", ("provider", provider == ModelProvider.Mistral ? "mistral" : "chatgpt"));
         return Task.FromResult<CodexSignIn?>(null);
     }
 
@@ -484,6 +484,7 @@ public sealed class WebConnection : IPageView, IPageData, IDayData
     // ---------- IPageData ----------
 
     public CodexSignIn? SignIn => _store.SignIn;
+    public string? MistralKey => _store.MistralKey;
 
     public string DefaultModel
     {
@@ -532,7 +533,7 @@ public sealed class WebConnection : IPageView, IPageData, IDayData
     /// them itself); apps whose sign-in can't be renewed or that can't be reached are left out and named. A renewed ChatGPT
     /// sign-in is saved at once, since the old refresh token stops working when it is used.
     /// </summary>
-    public async Task<PreparedAsk> PrepareAskAsync(CodexSignIn signIn, string model, CancellationToken ct)
+    public async Task<PreparedAsk> PrepareAskAsync(CodexSignIn? signIn, string model, CancellationToken ct)
     {
         var tools = new List<IAgentTool>();
         var nextcloud = _store.Nextcloud.Load();
@@ -543,8 +544,11 @@ public sealed class WebConnection : IPageView, IPageData, IDayData
         var unreachable = failures.Select(f => f.Reason.Length > 0 ? $"{f.Name} ({f.Reason})" : f.Name);
         tools.AddRange(appTools);
         var hint = DefaultCalendar.Hint(DefaultCalendar.Read(_store.Settings), _store.Google.Connected && _store.Google.CanWrite, nextcloud is not null);
-        var service = new CodexService(signIn, renewed => { _store.SaveSignIn(renewed); return Task.CompletedTask; }, model, tools, _zone, _store.CodexBaseUrl, _store.CodexRefreshUrl,
-            instructions: hint is null ? null : "- " + hint);
+        var instructions = hint is null ? null : "- " + hint;
+        IModelService service = ModelChoice.ProviderOf(model) == ModelProvider.Mistral
+            ? new MistralService(_store.MistralKey ?? throw new CodexSignInException("Add your Mistral API key (gear button) to get answers from Mistral."), model, tools, _zone, _store.MistralBaseUrl, instructions: instructions)
+            : new CodexService(signIn ?? throw new CodexSignInException("Sign in with ChatGPT (gear button) to get answers."), renewed => { _store.SaveSignIn(renewed); return Task.CompletedTask; }, model, tools, _zone, _store.CodexBaseUrl, _store.CodexRefreshUrl,
+                instructions: instructions);
         return new PreparedAsk(service, _store.Legend(), expired.Concat(unreachable).ToList());
     }
 }

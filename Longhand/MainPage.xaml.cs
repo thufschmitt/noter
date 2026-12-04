@@ -1273,7 +1273,7 @@ public sealed partial class MainPage : Page, IPageView
         return new RenderedText(pixels.ToArray(), bitmap.PixelWidth, bitmap.PixelHeight);
     }
 
-    Task<CodexSignIn?> IPageView.RequestSignInAsync() => PromptForSignInAsync();
+    Task<CodexSignIn?> IPageView.RequestSignInAsync(ModelProvider provider) => PromptForSignInAsync(provider);
     void IPageView.Toast(string message, double seconds) => ShowToast(message, seconds);
 
     /// <summary>A note that couldn't be sent: its words come back into the box (ahead of anything typed since).</summary>
@@ -2209,20 +2209,35 @@ public sealed partial class MainPage : Page, IPageView
         return section;
     }
 
-    async Task<CodexSignIn?> PromptForSignInAsync()
+    /// <param name="need">The provider an answer needs a sign-in for, if any: the dialog puts the cursor in its box.</param>
+    async Task<CodexSignIn?> PromptForSignInAsync(ModelProvider? need = null)
     {
         bool hasKey = SignInStore.Load() is not null;
         var box = new PasswordBox { PlaceholderText = hasKey ? "Signed in. Paste a new auth.json to replace it." : "Paste the contents of ~/.codex/auth.json", Width = 380 };
-        var models = new ComboBox { Width = 380, ItemsSource = ModelChoice.All.Select(o => o.Label).ToList() };
+        var models = new ComboBox { Width = 380, ItemsSource = ModelChoice.All.Select(o => o.Provider == ModelProvider.Mistral ? o.Label + " (Mistral API key)" : o.Label + " (ChatGPT)").ToList() };
+        bool hasMistralKey = MistralKeyStore.Load() is not null;
+        var mistralBox = new PasswordBox { PlaceholderText = hasMistralKey ? "A key is saved. Type a new one to replace it." : "Your key from console.mistral.ai", Width = 380 };
+        var removeMistral = new HyperlinkButton { Content = "Remove the saved Mistral key", Visibility = hasMistralKey ? Visibility.Visible : Visibility.Collapsed, Padding = new Thickness(0) };
+        removeMistral.Click += (_, _) =>
+        {
+            MistralKeyStore.Clear();
+            removeMistral.Visibility = Visibility.Collapsed;
+            mistralBox.PlaceholderText = "Your key from console.mistral.ai";
+            ShowToast("The Mistral key is removed.");
+        };
         models.SelectedIndex = ModelChoice.All.ToList().FindIndex(o => o.Id == _session.CurrentModel);
         var panel = new StackPanel { Spacing = 12 };
         panel.Children.Add(new TextBlock
         {
-            Text = "Longhand sends your handwriting to OpenAI's models through your ChatGPT subscription, the way the Codex CLI does. Sign in to the Codex CLI with ChatGPT, then paste the contents of ~/.codex/auth.json (in your user folder) below. It is stored in Windows Credential Manager on this PC. This uses ChatGPT's private Codex service: it may stop working without notice. Longhand renews the sign-in when it runs out, after which the Codex CLI's copy stops working (and the other way round), so you may have to sign in there again.",
+            Text = "Longhand answers with OpenAI's models through your ChatGPT subscription, or with Mistral's through your Mistral API key: choose under Model. For OpenAI's, it sends your handwriting the way the Codex CLI does. Sign in to the Codex CLI with ChatGPT, then paste the contents of ~/.codex/auth.json (in your user folder) below. It is stored in Windows Credential Manager on this PC. This uses ChatGPT's private Codex service: it may stop working without notice. Longhand renews the sign-in when it runs out, after which the Codex CLI's copy stops working (and the other way round), so you may have to sign in there again.",
             TextWrapping = TextWrapping.Wrap,
             MaxWidth = 380,
         });
         panel.Children.Add(box);
+        panel.Children.Add(new TextBlock { Text = "Mistral API key", Margin = new Thickness(0, 4, 0, -6) });
+        panel.Children.Add(mistralBox);
+        panel.Children.Add(new TextBlock { Text = "For the Mistral models: create a key at console.mistral.ai (API Keys). Your handwriting then goes to Mistral, billed to that key. It is stored in Windows Credential Manager on this PC. Mistral's models can't search the web here.", FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap, MaxWidth = 380 });
+        panel.Children.Add(removeMistral);
         panel.Children.Add(new TextBlock { Text = "Model for this conversation", Margin = new Thickness(0, 4, 0, -6) });
         panel.Children.Add(models);
         panel.Children.Add(new TextBlock { Text = "Each conversation keeps its own model. New ones start with the one you chose last.", FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap, MaxWidth = 380 });
@@ -2249,6 +2264,7 @@ public sealed partial class MainPage : Page, IPageView
         };
         if (hasKey) dialog.SecondaryButtonText = "Sign out";
         appsButton.Click += (_, _) => { openApps = true; dialog.Hide(); };
+        if (need is { } needed) dialog.Opened += (_, _) => (needed == ModelProvider.Mistral ? (Control)mistralBox : box).Focus(FocusState.Programmatic);
 
         var choice = await dialog.ShowAsync();
         if (openApps)
@@ -2258,6 +2274,15 @@ public sealed partial class MainPage : Page, IPageView
         }
         if (choice != ContentDialogResult.None && models.SelectedIndex >= 0 && ModelChoice.All[models.SelectedIndex].Id != _session.CurrentModel)
             await _session.SetModelAsync(ModelChoice.All[models.SelectedIndex].Id);
+        if (choice == ContentDialogResult.Primary && !string.IsNullOrWhiteSpace(mistralBox.Password))
+        {
+            if (MistralService.CleanKey(mistralBox.Password) is { } key)
+            {
+                MistralKeyStore.Save(key);
+                ShowToast("The Mistral key is saved.");
+            }
+            else ShowToast("That doesn't look like a Mistral API key. Copy it from console.mistral.ai (API Keys).", 7);
+        }
         if (choice == ContentDialogResult.Primary && !string.IsNullOrWhiteSpace(box.Password))
         {
             if (CodexSignIn.Parse(box.Password) is not { } signIn)

@@ -14,7 +14,7 @@ namespace Longhand.Web;
 /// </summary>
 public sealed class WebStore
 {
-    const string SymbolsFile = "symbols.json", SymbolsFolder = "symbols", SettingsFile = "settings.json", SignInFile = "chatgpt-signin.json";
+    const string SymbolsFile = "symbols.json", SymbolsFolder = "symbols", SettingsFile = "settings.json", SignInFile = "chatgpt-signin.json", MistralKeyFile = "mistral-key";
     readonly WebOptions _options;
     readonly object _lock = new();
 
@@ -81,6 +81,32 @@ public sealed class WebStore
     public void ClearSignIn()
     {
         try { File.Delete(PathOf(SignInFile)); } catch (IOException) { }
+    }
+
+    // ----- the Mistral API key -----
+
+    public string? MistralBaseUrl => _options.MistralBaseUrl;
+
+    string? SavedMistralKey()
+    {
+        try { return File.Exists(PathOf(MistralKeyFile)) ? MistralService.CleanKey(File.ReadAllText(PathOf(MistralKeyFile))) : null; }
+        catch (IOException) { return null; }
+    }
+
+    string? MistralKeyFromEnvironment() => MistralService.CleanKey(_options.MistralKey ?? Environment.GetEnvironmentVariable("LONGHAND_MISTRAL_API_KEY"));
+
+    /// <summary>The key in use: one typed into the page wins over the environment's.</summary>
+    public string? MistralKey => SavedMistralKey() ?? MistralKeyFromEnvironment();
+
+    /// <summary>"saved", "environment" (LONGHAND_MISTRAL_API_KEY, or the options) or null, as for the ChatGPT sign-in.</summary>
+    public string? MistralKeySource => SavedMistralKey() is not null ? "saved" : MistralKeyFromEnvironment() is not null ? "environment" : null;
+
+    /// <summary>Keeps the key in a file only this user can read.</summary>
+    public void SaveMistralKey(string key) => PrivateFile.Write(PathOf(MistralKeyFile), key, priv: true);
+
+    public void ClearMistralKey()
+    {
+        try { File.Delete(PathOf(MistralKeyFile)); } catch (IOException) { }
     }
 
     // ----- the model -----

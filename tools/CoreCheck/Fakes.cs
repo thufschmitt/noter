@@ -382,3 +382,47 @@ sealed class FakeRegistry : FakeServer
             """);
     }
 }
+
+/// <summary>A fake of Mistral's chat completions API: a streamed answer, first asking for a tool when tools are offered.</summary>
+sealed class FakeMistral : FakeServer
+{
+    public const string Key = "test-mistral-key-0123456789";
+    public bool AskForTool { get; set; } = true;
+    public int FailStatus { get; set; }
+    /// <summary>How the last chunk says the answer ended ("stop", "length").</summary>
+    public string Finish { get; set; } = "stop";
+    public string FinalText { get; set; } = "HEARD: what is on tomorrow\n---\nYou have a standup at 9.";
+
+    static string Sse(object data) => "data: " + System.Text.Json.JsonSerializer.Serialize(data) + "\n\n";
+
+    protected override async Task Handle(Request r, HttpListenerResponse response)
+    {
+        if (r.Method != "POST" || r.Path != "/chat/completions") { await Write(response, 404, "text/plain", ""); return; }
+        if (!r.Headers.TryGetValue("Authorization", out var auth) || auth != "Bearer " + Key)
+        {
+            await Write(response, 401, "application/json", """{"message":"Unauthorized","request_id":"r1"}""");
+            return;
+        }
+        if (FailStatus != 0)
+        {
+            await Write(response, FailStatus, "application/json", """{"object":"error","message":"Requests rate limit exceeded","type":"rate_limited","code":"1300"}""");
+            return;
+        }
+        var sb = new StringBuilder();
+        if (AskForTool && r.Body.Contains("\"tools\"") && !r.Body.Contains("\"role\":\"tool\""))
+        {
+            // Mistral sends a tool call whole, in one chunk.
+            sb.Append(Sse(new { id = "c1", choices = new[] { new { index = 0, delta = new { role = "assistant", content = "", tool_calls = new[] { new { id = "abcDEF123", index = 0, function = new { name = "calendar_events", arguments = """{"start":"2026-11-11"}""" } } } }, finish_reason = (string?)null } } }));
+            sb.Append(Sse(new { id = "c1", choices = new[] { new { index = 0, delta = new { content = "" }, finish_reason = "tool_calls" } } }));
+        }
+        else
+        {
+            sb.Append(Sse(new { id = "c2", choices = new[] { new { index = 0, delta = new { role = "assistant", content = "" }, finish_reason = (string?)null } } }));
+            for (int i = 0; i < FinalText.Length; i += 7)
+                sb.Append(Sse(new { id = "c2", choices = new[] { new { index = 0, delta = new { content = FinalText.Substring(i, Math.Min(7, FinalText.Length - i)) }, finish_reason = (string?)null } } }));
+            sb.Append(Sse(new { id = "c2", choices = new[] { new { index = 0, delta = new { content = "" }, finish_reason = Finish } } }));
+        }
+        sb.Append("data: [DONE]\n\n");
+        await Write(response, 200, "text/event-stream", sb.ToString());
+    }
+}

@@ -87,7 +87,7 @@ sealed class FakeView : IPageView
         return Task.FromResult(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="));
     }
 
-    public Task<CodexSignIn?> RequestSignInAsync() => Task.FromResult<CodexSignIn?>(null);
+    public Task<CodexSignIn?> RequestSignInAsync(ModelProvider provider = ModelProvider.ChatGpt) => Task.FromResult<CodexSignIn?>(null);
     public void Toast(string message, double seconds = 3.5) => Toasts.Add(message);
     public readonly List<string> Restored = new();
     public void RestoreTyped(string text) => Restored.Add(text);
@@ -139,10 +139,10 @@ sealed class FakeData : IPageData
     }
     public Task SavePageAsync(string id, IReadOnlyList<SavedNote> notes) { Pages[id] = (notes.ToList(), _view.Ink.ToList()); return Task.CompletedTask; }
     public Task DeletePageAsync(string id) { Pages.Remove(id); return Task.CompletedTask; }
-    public Task<PreparedAsk> PrepareAskAsync(CodexSignIn signIn, string model, System.Threading.CancellationToken ct)
+    public Task<PreparedAsk> PrepareAskAsync(CodexSignIn? signIn, string model, System.Threading.CancellationToken ct)
     {
         AskedModels.Add(model);
-        return Task.FromResult(new PreparedAsk(new CodexService(signIn, renewed => { SignIn = renewed; return Task.CompletedTask; }, model: model, baseUrl: _api.BaseUrl, refreshUrl: _api.BaseUrl + "/oauth/token"), Array.Empty<LegendEntry>()));
+        return Task.FromResult(new PreparedAsk(new CodexService(signIn!, renewed => { SignIn = renewed; return Task.CompletedTask; }, model: model, baseUrl: _api.BaseUrl, refreshUrl: _api.BaseUrl + "/oauth/token"), Array.Empty<LegendEntry>()));
     }
 }
 

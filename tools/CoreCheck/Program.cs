@@ -188,6 +188,7 @@ await AgentChecks.RunAsync(Check);
 await RegistryChecks.RunAsync(Check);
 await SymbolChecks.RunAsync(Check);
 await CodexChecks.RunAsync(Check);
+await MistralChecks.RunAsync(Check);
 await ModelChecks.RunAsync(Check);
 await CalendarWriteChecks.RunAsync(Check);
 await StarChecks.RunAsync(Check);

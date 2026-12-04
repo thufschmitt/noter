@@ -282,7 +282,7 @@ await evaluate(`document.getElementById('appsClose').click()`);
 check('the dialog closes, back to the settings', await until(`!document.getElementById('apps').open && document.getElementById('settings').open`));
 
 
-check('the settings dialog opens with the models', await until(`document.getElementById('settings').open && document.getElementById('modelSelect').options.length === 2`));
+check('the settings dialog opens with the models, OpenAI\'s and Mistral\'s in their own groups, and a box for the Mistral key', await until(`document.getElementById('settings').open && document.getElementById('modelSelect').options.length === 4 && document.querySelectorAll('#modelSelect optgroup').length === 2 && document.querySelector('#modelSelect optgroup:last-child option').value.startsWith('mistral') && document.getElementById('mistralKeyInput').type === 'password'`));
 check('the picker shows this conversation\'s model', await evaluate(`document.getElementById('modelSelect').value === conversationState.model`));
 await sleep(300);
 await shot('7-settings');

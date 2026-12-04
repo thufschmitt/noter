@@ -68,7 +68,7 @@ sealed class FakeDayData : IPageData, IDayData
     public Task<List<SavedNote>?> LoadPageAsync(string id) => Task.FromResult<List<SavedNote>?>(null);
     public Task SavePageAsync(string id, IReadOnlyList<SavedNote> notes) => throw new InvalidOperationException("the calendar app saves nothing");
     public Task DeletePageAsync(string id) => Task.CompletedTask;
-    public Task<PreparedAsk> PrepareAskAsync(CodexSignIn signIn, string model, CancellationToken ct) => throw new InvalidOperationException("the calendar app asks no model");
+    public Task<PreparedAsk> PrepareAskAsync(CodexSignIn? signIn, string model, CancellationToken ct) => throw new InvalidOperationException("the calendar app asks no model");
     public DayCalendar? DayCalendar() => new(new IDaySource[] { Source }, TimeZoneInfo.Utc);
     public TimeZoneInfo Zone => TimeZoneInfo.Utc;
 }

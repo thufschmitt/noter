@@ -104,8 +104,8 @@ public sealed class PageSession
         await ShowConversationAsync(start.Id);
         await _data.SaveIndexAsync(_index);
         _loaded = true;
-        if (_data.SignIn is null)
-            _view.Toast("Sign in with ChatGPT (gear button) to get answers. You can write in the meantime.", 6);
+        if (!HasCredentials(ModelChoice.ProviderOf(CurrentModel)))
+            _view.Toast(SignInHint(ModelChoice.ProviderOf(CurrentModel)) + " You can write in the meantime.", 6);
     }
 
     /// <summary>The bottom of the lowest thing on the page, which the sheet has to reach past.</summary>
@@ -275,11 +275,14 @@ public sealed class PageSession
         if (_busy || (_pending.Count == 0 && typed is null && !HasEdits)) return;
 
         var conversation = _currentId;
-        var signIn = _data.SignIn ?? await _view.RequestSignInAsync();
+        var provider = ModelChoice.ProviderOf(CurrentModel);
+        CodexSignIn? signIn = null;
+        if (provider == ModelProvider.ChatGpt) signIn = _data.SignIn ?? await _view.RequestSignInAsync(provider);
+        else if (_data.MistralKey is null) await _view.RequestSignInAsync(provider);
         if (_switching || conversation != _currentId) return; // moved to another conversation meanwhile
-        if (signIn is null)
+        if (!HasCredentials(provider, signIn))
         {
-            _view.Toast("Sign in with ChatGPT (gear button) to get answers.");
+            _view.Toast(SignInHint(provider));
             if (typed is not null) _view.RestoreTyped(typed);
             return;
         }
@@ -362,7 +365,7 @@ public sealed class PageSession
         {
             prepared = await _data.PrepareAskAsync(signIn, CurrentModel, ct);
             // Connected apps that can't be used this time are left out; say so, since the model won't have them.
-            if (prepared.Unavailable is { Count: > 0 } missing) _view.Toast("Not available this time: " + string.Join("; ", missing) + ". Check them with the apps button.", missing.Any(m => m.Contains('(')) ? 12 : 6);
+            if (prepared.Unavailable is { Count: > 0 } missing) _view.Toast("Not available this time: " + string.Join("; ", missing) + ". Check them in the settings, under Connected apps.", missing.Any(m => m.Contains('(')) ? 12 : 6);
             var result = await prepared.Model.AskAsync(png, History(), progress =>
             {
                 note.Heard = progress.Heard;
@@ -416,7 +419,7 @@ public sealed class PageSession
         catch (CodexRateLimitException ex)
         {
             await DiscardAsync(answer);
-            _view.Toast("ChatGPT is limiting requests right now (" + ex.Message.TrimEnd('.') + "). Wait a moment, then tap Ask.", 7);
+            _view.Toast(ModelChoice.ProviderName(provider) + " is limiting requests right now (" + ex.Message.TrimEnd('.') + "). Wait a moment, then tap Ask.", 7);
         }
         catch (Exception ex)
         {
@@ -1127,6 +1130,14 @@ public sealed class PageSession
             _switching = false;
         }
     }
+
+    /// <summary>Whether the provider can be asked: a ChatGPT sign-in, or a Mistral key, is stored (or was just given).</summary>
+    bool HasCredentials(ModelProvider provider, CodexSignIn? signIn = null) =>
+        provider == ModelProvider.Mistral ? _data.MistralKey is not null : (signIn ?? _data.SignIn) is not null;
+
+    static string SignInHint(ModelProvider provider) => provider == ModelProvider.Mistral
+        ? "Add your Mistral API key (gear button) to get answers from Mistral."
+        : "Sign in with ChatGPT (gear button) to get answers.";
 
     /// <summary>The model the open conversation is answered by.</summary>
     public string CurrentModel => ModelChoice.Resolve(_index.Find(_currentId)?.Model ?? _data.DefaultModel);
