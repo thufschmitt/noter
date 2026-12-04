@@ -237,9 +237,12 @@ const dayAsk = newest.map(f => JSON.parse(fs.readFileSync(`${outDir}/${f}`, 'utf
 check('the request lists the move and the new end, as times', dayAsk.includes('- e1 "Standup": moved from #thu 09:00–10:00 to #fri 11:00–14:00') && !dayAsk.includes('e2 "Dentist"'));
 check('and the layout the model sends back replaces the day where it is', await until(`document.querySelectorAll('iframe.drawing').length === 2 && firstDrawing().doc.includes('Updated by the model.')`, 8000));
 await shot('4h-timeline-replaced');
-// Connected apps: the dialog opens, the registry can be searched, and an app added by address shows up.
+// Connected apps: in the settings now, not in the tray. The dialog opens, the registry can be searched, and an app added by address shows up.
+check('the tray has no contents or apps button, and the settings have Connected apps', await evaluate(`!document.querySelector('#tray #conversations, #tray #appsButton') && !!document.querySelector('#settings #appsButton')`));
+await evaluate(`document.getElementById('settingsButton').click()`);
+await until(`document.getElementById('settings').open`);
 await evaluate(`document.getElementById('appsButton').click()`);
-check('the connected apps dialog opens, empty, with Nextcloud ready to connect', await until(`document.getElementById('apps').open && document.getElementById('appList').textContent.includes('No apps yet') && document.querySelector('#nextcloud input') !== null`));
+check('the connected apps dialog opens over the settings, empty, with Nextcloud ready to connect', await until(`document.getElementById('apps').open && document.getElementById('appList').textContent.includes('No apps yet') && document.querySelector('#nextcloud input') !== null`));
 await evaluate(`document.getElementById('registryQuery').value = 'todo'; document.getElementById('registrySearch').click()`);
 check('registry results list a usable server and count the others', await until(`document.querySelectorAll('#registryResults .hit').length === 1 && document.getElementById('registryNote').textContent.includes('1 more can\\'t be used')`));
 await sleep(300);
@@ -276,8 +279,7 @@ await evaluate(`window.fetch = window.__realFetch; appsData.nextcloud = { connec
 await evaluate(`document.getElementById('appName').value = 'Local Notes'; document.getElementById('appUrl').value = 'http://127.0.0.1:18081/open'; document.getElementById('appAdd').click()`);
 check('an app added by address appears as needing no sign-in', await until(`document.getElementById('appList').textContent.includes('local-notes') && document.getElementById('appList').textContent.includes('No sign-in needed')`));
 await evaluate(`document.getElementById('appsClose').click()`);
-check('the dialog closes', await until(`!document.getElementById('apps').open`));
-await evaluate(`document.getElementById('settingsButton').click()`);
+check('the dialog closes, back to the settings', await until(`!document.getElementById('apps').open && document.getElementById('settings').open`));
 
 
 check('the settings dialog opens with the models', await until(`document.getElementById('settings').open && document.getElementById('modelSelect').options.length === 2`));

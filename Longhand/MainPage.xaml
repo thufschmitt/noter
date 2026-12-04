@@ -149,18 +149,9 @@
                               ToolTipService.ToolTip="Type a note" AutomationProperties.Name="Type a note">
                     <FontIcon Glyph="&#xE765;" FontSize="18" />
                 </ToggleButton>
-                <!-- Folds the contents (the panel of pages, built in code) away or brings them back. -->
-                <Button x:Name="ConversationsButton" Style="{StaticResource ToolButton}"
-                        ToolTipService.ToolTip="Contents (Ctrl+N for a new page)" AutomationProperties.Name="Contents">
-                    <FontIcon Glyph="&#xE8F1;" FontSize="18" />
-                </Button>
                 <Button x:Name="SettingsButton" Click="Settings_Click" Style="{StaticResource ToolButton}"
                         ToolTipService.ToolTip="API key" AutomationProperties.Name="API key settings">
                     <FontIcon Glyph="&#xE713;" FontSize="18" />
-                </Button>
-                <Button x:Name="AppsButton" Click="Apps_Click" Style="{StaticResource ToolButton}"
-                        ToolTipService.ToolTip="Connected apps" AutomationProperties.Name="Connected apps">
-                    <FontIcon Glyph="&#xE71B;" FontSize="18" />
                 </Button>
                 <Rectangle Width="1" Height="22" Margin="4,0" x:Name="TraySeparator" />
                 <Button x:Name="AskButton" Click="Ask_Click" Style="{StaticResource AccentButtonStyle}"

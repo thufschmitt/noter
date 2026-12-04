@@ -208,7 +208,6 @@ public sealed partial class MainPage : Page, IPageView
     /// </summary>
     void SetUpCalendar()
     {
-        ConversationsButton.Visibility = Visibility.Collapsed;
         KeyboardButton.Visibility = Visibility.Collapsed;
         AskLabel.Text = "Add";
         ToolTipService.SetToolTip(AskButton, "Add the events drawn on the day (Ctrl+Enter)");
@@ -722,7 +721,6 @@ public sealed partial class MainPage : Page, IPageView
         PullTab.BorderBrush = _trayLine;
         PullTab.Foreground = _muted;
 
-        ConversationsButton.Click += (_, _) => ShowContents(!_contentsOpen);
         SetUpPullTab();
         _swapSide.Click += (_, _) =>
         {
@@ -1304,8 +1302,6 @@ public sealed partial class MainPage : Page, IPageView
 
     readonly McpOAuth _oauth = new();
     readonly McpRegistry _registry = new();
-
-    void Apps_Click(object sender, RoutedEventArgs e) => Guard(() => ShowAppsAsync());
 
     async Task ShowAppsAsync()
     {
@@ -2230,6 +2226,12 @@ public sealed partial class MainPage : Page, IPageView
         panel.Children.Add(new TextBlock { Text = "Model for this conversation", Margin = new Thickness(0, 4, 0, -6) });
         panel.Children.Add(models);
         panel.Children.Add(new TextBlock { Text = "Each conversation keeps its own model. New ones start with the one you chose last.", FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap, MaxWidth = 380 });
+        // Connected apps have a dialog of their own; only one dialog can be open, so this one closes first.
+        bool openApps = false;
+        var appsButton = new Button { Content = "Connected apps…" };
+        panel.Children.Add(new TextBlock { Text = "Connected apps", FontWeight = Windows.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 10, 0, -6) });
+        panel.Children.Add(new TextBlock { Text = "Your calendar (Nextcloud or Google) and other apps (MCP servers) the model can use.", FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap, MaxWidth = 380 });
+        panel.Children.Add(appsButton);
         var v = Windows.ApplicationModel.Package.Current.Id.Version;
         panel.Children.Add(new TextBlock { Text = $"Longhand version {v.Major}.{v.Minor}.{v.Build}.{v.Revision}", FontSize = 12, Opacity = 0.75, Margin = new Thickness(0, 6, 0, 0) });
         panel.Children.Add(new TextBlock { Text = "Symbols", FontWeight = Windows.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 10, 0, -6) });
@@ -2246,8 +2248,14 @@ public sealed partial class MainPage : Page, IPageView
             DefaultButton = ContentDialogButton.Primary,
         };
         if (hasKey) dialog.SecondaryButtonText = "Sign out";
+        appsButton.Click += (_, _) => { openApps = true; dialog.Hide(); };
 
         var choice = await dialog.ShowAsync();
+        if (openApps)
+        {
+            await ShowAppsAsync();
+            return SignInStore.Load();
+        }
         if (choice != ContentDialogResult.None && models.SelectedIndex >= 0 && ModelChoice.All[models.SelectedIndex].Id != _session.CurrentModel)
             await _session.SetModelAsync(ModelChoice.All[models.SelectedIndex].Id);
         if (choice == ContentDialogResult.Primary && !string.IsNullOrWhiteSpace(box.Password))

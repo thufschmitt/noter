@@ -1352,7 +1352,6 @@ function placeContents() {
   document.body.classList.toggle('open', contentsOpen);
   $('pullTab').title = $('pullTab').ariaLabel = contentsOpen ? 'Fold the contents away' : 'Show the contents';
   $('scrim').hidden = !contentsOpen || wide.matches;
-  $('conversations').classList.toggle('on', contentsOpen);
   if (document.body.classList.contains('docked') !== docked) {
     document.body.classList.toggle('docked', docked);
     if (layout()) send({ t: 'width', width: sheetWidth });
@@ -1564,7 +1563,6 @@ $('conversationList').addEventListener('touchmove', e => { if (drag?.live) e.pre
 // A held finger shouldn't bring up the browser's menu.
 $('conversationList').addEventListener('contextmenu', e => { if (e.target.closest('.entry')) e.preventDefault(); });
 
-$('conversations').onclick = () => showContents(!contentsOpen);
 // The pull tab: a tap opens or folds the contents; pulling it sideways sets how wide they are (and opens them). The width is kept.
 const PANEL_MIN = 200, PANEL_DEFAULT = 300;
 const panelMax = () => Math.max(PANEL_MIN, Math.min(640, innerWidth * 0.6));
@@ -2191,7 +2189,7 @@ if (calendarMode) {
   $('title').textContent = 'CALENDAR';
   $('date').hidden = true;
   $('daybar').hidden = false;
-  $('conversations').hidden = $('keyboard').hidden = true;
+  $('keyboard').hidden = true;
   $('pullTab').hidden = $('contents').hidden = true;
   $('askLabel').textContent = 'Add';
   $('ask').title = 'Add the events drawn on the day (Ctrl+Enter)';
