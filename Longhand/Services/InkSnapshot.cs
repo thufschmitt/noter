@@ -20,16 +20,15 @@ public sealed record PageReply(Rect Bounds, Func<double, Task<RenderedText>> Ren
 public sealed record PageContext(IReadOnlyList<InkStroke> EarlierInk, IReadOnlyList<PageReply> Replies);
 
 /// <summary>
-/// Renders new strokes as black ink on a white PNG, for Claude to read. With a context the picture also shows what the ink was
-/// written over: earlier writing in grey and Claude's replies in blue, so black marks on top read as annotations.
+/// Renders new strokes on a white PNG, for Claude to read, each in its pen's colour (plain ink in black). With a context the
+/// picture also shows what the ink was written over: earlier writing faded (plain ink in grey) and Claude's replies in blue, so
+/// full-strength marks on top read as annotations. The colours are <see cref="Pens.SnapshotValue"/>, the same as the web's.
 /// </summary>
 public static class InkSnapshot
 {
     const int Pad = 32;
     const double MaxSide = 7000; // the API refuses larger images
 
-    static readonly Color Black = Color.FromArgb(255, 0, 0, 0);
-    static readonly Color Grey = Color.FromArgb(255, 140, 144, 152);
     static readonly byte[] ReplyBlue = { 0xC4, 0x4F, 0x2C }; // B, G, R of the blue Claude writes in
 
     public static async Task<byte[]> RenderPngAsync(IReadOnlyList<InkStroke> strokes, PageContext? context = null)
@@ -38,8 +37,8 @@ public static class InkSnapshot
         // Earlier writing goes in first so the new ink is drawn over it.
         var container = new InkStrokeContainer();
         var earlier = context?.EarlierInk ?? Array.Empty<InkStroke>();
-        foreach (var stroke in earlier) container.AddStroke(Recolored(stroke, Grey));
-        foreach (var stroke in strokes) container.AddStroke(Recolored(stroke, Black));
+        foreach (var stroke in earlier) container.AddStroke(Recolored(stroke, earlier: true));
+        foreach (var stroke in strokes) container.AddStroke(Recolored(stroke, earlier: false));
 
         // The stretch of page the picture covers, in page units: all the ink, plus the replies.
         Rect area = Union(earlier.Concat(strokes).Select(s => s.BoundingRect));
@@ -91,11 +90,13 @@ public static class InkSnapshot
         return bytes;
     }
 
-    static InkStroke Recolored(InkStroke stroke, Color color)
+    static InkStroke Recolored(InkStroke stroke, bool earlier)
     {
         var copy = stroke.Clone();
         var attrs = copy.DrawingAttributes;
-        attrs.Color = color;
+        var c = attrs.Color;
+        var (r, g, b) = Pens.Rgb(Pens.SnapshotValue(Pens.NameOf(c.R, c.G, c.B, attrs.DrawAsHighlighter), attrs.DrawAsHighlighter, earlier));
+        attrs.Color = Color.FromArgb(255, r, g, b);
         copy.DrawingAttributes = attrs;
         return copy;
     }

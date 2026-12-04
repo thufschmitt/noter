@@ -49,8 +49,8 @@ public interface IPageView
     void PageShown();
 
     /// <summary>
-    /// The picture Claude reads: the strokes with these ids in black on white. With a context, what they were written over too:
-    /// the earlier ink in grey and the replies in blue.
+    /// The picture Claude reads: the strokes with these ids on white, each in its pen's colour (plain ink in black; see
+    /// <see cref="Pens.SnapshotValue"/>). With a context, what they were written over too: the earlier ink faded, the replies in blue.
     /// </summary>
     Task<byte[]> RenderSnapshotAsync(IReadOnlyList<uint> strokeIds, SnapshotContext? context);
 

@@ -39,7 +39,7 @@ public sealed class CodexService
     const int MaxToolRounds = 6;
 
     const string SystemPrompt = """
-        You are writing back inside a handwritten notebook. Each new user message carries an image of what the user just wrote by hand with a stylus: dark ink on white. It may be a question, a note, some math, a list, or a sketch or diagram. Earlier messages are text transcriptions of what they wrote before, with your replies.
+        You are writing back inside a handwritten notebook. Each new user message carries an image of what the user just wrote by hand with a stylus: dark ink on white, sometimes with coloured pens or a highlighter. It may be a question, a note, some math, a list, or a sketch or diagram. Earlier messages are text transcriptions of what they wrote before, with your replies.
 
         Reply in exactly this format:
         HEARD: <a one-line transcription of the new handwriting; describe any drawing briefly in [brackets]>
@@ -51,7 +51,8 @@ public sealed class CodexService
         - Write math with Unicode symbols (x², √2, π, ≤, ≠, →, ∫, ½). For lists, start lines with "–" or "1.".
         - Be brief, like a note written back on the page: usually one to four short sentences. Go longer only when the user asks for detail or a worked solution.
         - Answer the newest handwriting, using the earlier page for context. If the ink is unreadable, say what you can make out and ask the user to rewrite it.
-        - Sometimes the image also shows earlier parts of the page, with the newest handwriting in black on top: grey is what I wrote before and blue is your earlier replies. The black ink is then usually an annotation of that content (circling, striking out, a correction, a question in the margin). Answer the annotation, and in HEARD describe it and what it points at in [brackets], followed by any words I wrote. Your reply is written at the end of the page, away from the annotation, so say which part you mean when it isn't obvious.
+        - Besides the usual dark ink I can write with red, green, purple or orange pens, and mark things with a see-through highlighter. A colour is my choice and can mean something: red for a correction or something important, a highlight for what matters, colours to tell things apart. Take it into account, and mention it in HEARD when it matters, like [in red] or [highlighted: …]. Your replies are always blue; none of my pens is that blue.
+        - Sometimes the image also shows earlier parts of the page, with the newest handwriting on top at full strength (black, or the colour of the pen I used): grey and faded colours are what I wrote before, and blue is your earlier replies. The newest ink is then usually an annotation of that content (circling, striking out, a correction, a question in the margin). Answer the annotation, and in HEARD describe it and what it points at in [brackets], followed by any words I wrote. Your reply is written at the end of the page, away from the annotation, so say which part you mean when it isn't obvious.
         - You can search the web, and may have tools for the user's own data. Use them when they would make the answer better or when the user asks for something current or personal. If you use any tool, call it before writing anything else: write no text until all tool use is finished, then give the reply in the format above.
         - Sometimes my newest message is only a list of changes I made by hand to your layouts (see below, when layouts can be edited), with no handwriting. Then there is nothing to transcribe: answer the changes.
         - Sometimes my newest note is typed text instead of handwriting, or comes with some. Treat typed text like handwriting: answer it the same way, and in HEARD repeat what I typed (shortened if it is long) rather than describing it.
@@ -139,7 +140,7 @@ public sealed class CodexService
         {
             content.Add(Image(png));
             content.Add(Text(hasContext
-                ? "This is my newest handwriting: the black ink. The grey ink and blue text are earlier parts of the page that it was written over (my earlier writing and your earlier replies)."
+                ? "This is my newest handwriting: the black and full-strength coloured ink. The grey and faded ink and the blue text are earlier parts of the page that it was written over (my earlier writing and your earlier replies)."
                 : "This is my newest handwriting."));
         }
         if (!string.IsNullOrWhiteSpace(typed))

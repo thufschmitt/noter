@@ -5,7 +5,7 @@
 
 // Page geometry: the same numbers as the Windows app (PageLayout.cs), so a page looks alike wherever it is opened.
 const PAGE_MAX = 880, LINE = 40, TOP = 120, MARGIN_X = 76, RIGHT_PAD = 36, FONT_PX = 26, TEXT_NUDGE = 3;
-const PEN = 2.4, PEN_HALF = 1.2;
+const PEN = 2.4;
 const HAND = '"Ink Free","Segoe Print","Bradley Hand","Caveat","Comic Neue","Comic Sans MS","Chalkboard SE",cursive';
 
 const $ = id => document.getElementById(id);
@@ -14,13 +14,31 @@ const calendarMode = location.pathname.replace(/\/+$/, '') === '/calendar';
 const scroller = $('scroller'), sheet = $('sheet'), inkCanvas = $('ink'), notesLayer = $('notes');
 const inkCtx = inkCanvas.getContext('2d');
 
-const strokes = new Map();   // id -> { id, pts: [[x, y], ...] }, in page coordinates
+const strokes = new Map();   // id -> { id, pts: [[x, y], ...], pen?, w?, hl? }, in page coordinates
 const notes = new Map();     // id -> { id, y, hint, text, lines, drawLines, el, tick, drawings: Map }
 let maxId = 0, sheetWidth = 800, erasing = false, touchWrite = false, socket = null, state = { busy: false, canAsk: false };
 
 const dark = () => matchMedia('(prefers-color-scheme: dark)').matches;
 const inkColor = () => (dark() ? '#E6E8EC' : '#22262C');
 const claudeColor = () => (dark() ? '#93A9FF' : '#2C4FC4');
+
+// The pens: the same colours and widths as Pens.cs. A stroke keeps its colour by name ([light, dark] here), so it follows the
+// theme; a stroke with no pen is plain ink at the regular width. None of them is the model's blue.
+const PEN_COLORS = { ink: ['#22262C', '#E6E8EC'], red: ['#C62828', '#FF8A80'], green: ['#2E7D32', '#7FD88A'], purple: ['#7B1FA2', '#D29BF5'], orange: ['#D86A00', '#FFB066'] };
+const HL_COLORS = { yellow: ['#FFE14D', '#B39B12'], green: ['#8EE08E', '#3E8F4A'], pink: ['#FFA3C8', '#A84874'], orange: ['#FFBE73', '#B0651F'] };
+const SIZES = [['fine', 1.6], ['regular', PEN], ['bold', 3.6], ['marker', 5.5]];
+const HL_WIDTH = 14, HL_ALPHA = 0.45;
+const penPair = s => (s.hl ? HL_COLORS[s.pen] || HL_COLORS.yellow : PEN_COLORS[s.pen] || PEN_COLORS.ink);
+const strokeColor = s => penPair(s)[dark() ? 1 : 0];
+const strokeWidth = s => s.w ?? (s.hl ? HL_WIDTH : PEN);
+// In the picture the model reads (drawn on white): the newest ink at full strength, plain ink in black; earlier ink faded.
+function snapshotColor(s, earlier) {
+  if (!s.hl && (!s.pen || s.pen === 'ink')) return earlier ? '#8C9098' : '#000';
+  const hex = penPair(s)[0];
+  if (!earlier) return hex;
+  const mix = i => Math.round(parseInt(hex.slice(i, i + 2), 16) / 2 + 127.5).toString(16).padStart(2, '0');
+  return '#' + mix(1) + mix(3) + mix(5);
+}
 const textWidth = () => Math.max(200, sheetWidth - MARGIN_X - RIGHT_PAD - 8);
 
 // ---------- talking to the server ----------
@@ -91,7 +109,8 @@ function bounds(s) {
   if (!s.box) {
     let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
     for (const [x, y] of s.pts) { l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y); }
-    s.box = { left: l - PEN_HALF, right: r + PEN_HALF, top: t - PEN_HALF, bottom: b + PEN_HALF };
+    const half = strokeWidth(s) / 2;
+    s.box = { left: l - half, right: r + half, top: t - half, bottom: b + half };
   }
   return s.box;
 }
@@ -108,13 +127,19 @@ function tracePath(c, pts) {
   if (pts.length > 1) c.lineTo(pts[pts.length - 1][0], pts[pts.length - 1][1]);
 }
 
-function paintStroke(c, pts, color) {
+function paintStroke(c, pts, color, width = PEN, alpha = 1) {
   tracePath(c, pts);
   c.strokeStyle = color;
-  c.lineWidth = PEN;
+  c.lineWidth = width;
   c.lineCap = c.lineJoin = 'round';
+  c.globalAlpha = alpha;
   c.stroke();
+  c.globalAlpha = 1;
 }
+// A stroke in its own pen, or in another colour (the selection's blue, the picture's colours).
+const paintInk = (c, s, color = strokeColor(s)) => paintStroke(c, s.pts, color, strokeWidth(s), s.hl ? HL_ALPHA : 1);
+// Highlighters go on the paper first, under every stroke of ink.
+const inkOrder = list => [...list.filter(s => s.hl), ...list.filter(s => !s.hl)];
 
 // The ink is drawn at the screen's pixels, and more when the page is pinched larger, so it stays sharp (up to 4 to a pixel of the page).
 let ratioUsed = 1;
@@ -129,10 +154,10 @@ function redraw() {
   inkCtx.setTransform(1, 0, 0, 1, 0, 0);
   inkCtx.clearRect(0, 0, inkCanvas.width, inkCanvas.height);
   viewTransform();
-  const from = scroller.scrollTop - 10, to = from + scroller.clientHeight + 20, color = inkColor();
-  for (const s of strokes.values()) {
+  const from = scroller.scrollTop - 10, to = from + scroller.clientHeight + 20;
+  for (const s of inkOrder([...strokes.values()])) {
     const b = bounds(s);
-    if (b.bottom >= from && b.top <= to) paintStroke(inkCtx, s.pts, inkSel?.has(s.id) ? claudeColor() : color);
+    if (b.bottom >= from && b.top <= to) paintInk(inkCtx, s, inkSel?.has(s.id) ? claudeColor() : strokeColor(s));
   }
   paintInkSelection();
 }
@@ -196,9 +221,9 @@ inkCanvas.addEventListener('pointerdown', e => {
     eraseAt(p[0], p[1], active.erased);
     redraw();
   } else {
-    active = { id: e.pointerId, mode: 'draw', pts: [p], t0: performance.now() };
+    active = { id: e.pointerId, mode: 'draw', pts: [p], t0: performance.now(), pen: penOf(pens[penIndex]) };
     viewTransform();
-    paintStroke(inkCtx, [p], inkColor());
+    paintInk(inkCtx, { pts: [p], ...active.pen });
   }
   e.preventDefault();
 });
@@ -222,10 +247,12 @@ inkCanvas.addEventListener('pointermove', e => {
       const last = active.pts[active.pts.length - 1];
       if (Math.hypot(p[0] - last[0], p[1] - last[1]) < 0.5) continue;
       active.pts.push(p);
+      if (active.pen.hl) continue; // see-through: drawn whole below, or its pieces would overlap darker
       viewTransform();
-      paintStroke(inkCtx, [last, p], inkColor());
+      paintInk(inkCtx, { pts: [last, p], ...active.pen });
     }
   }
+  if (active.mode === 'draw' && active.pen.hl) { redraw(); paintInk(inkCtx, { pts: active.pts, ...active.pen }); }
   if (active.mode === 'erase') redraw();
   if (active.mode === 'lasso') { redraw(); paintLasso(active.pts); }
 });
@@ -255,7 +282,7 @@ function finishPointer(e) {
       redraw(); // the tap selected something: it leaves no dot
       return;
     }
-    const stroke = { id: ++maxId, pts: done.pts.length === 1 ? [done.pts[0], [done.pts[0][0] + 0.1, done.pts[0][1]]] : done.pts };
+    const stroke = { id: ++maxId, pts: done.pts.length === 1 ? [done.pts[0], [done.pts[0][0] + 0.1, done.pts[0][1]]] : done.pts, ...done.pen };
     strokes.set(stroke.id, stroke);
     lastInk = { t: now, pts: done.pts.slice(-40) };
     send({ t: 'stroke', stroke });
@@ -487,8 +514,8 @@ function paintInkSelection() {
   inkCtx.restore();
 }
 function inkText(ids) {
-  const list = [...ids].map(id => strokes.get(id)).filter(Boolean).map(st => st.pts);
-  return INK_MARK + JSON.stringify({ v: 1, box: inkBox(ids), strokes: list });
+  const list = [...ids].map(id => strokes.get(id)).filter(Boolean).map(st => ({ pts: st.pts, ...penOf(st) }));
+  return INK_MARK + JSON.stringify({ v: 2, box: inkBox(ids), strokes: list });
 }
 function deleteInk() {
   if (!inkSel) return;
@@ -504,22 +531,24 @@ function deleteInk() {
 function pasteInk(text) {
   let data;
   try { data = JSON.parse(text.slice(INK_MARK.length)); } catch { return false; }
-  if (!data || !Array.isArray(data.strokes) || !data.box || !Array.isArray(data.strokes[0])) return false;
+  if (!data || !Array.isArray(data.strokes) || !data.box) return false;
+  // Version 1 had only each stroke's points; version 2 has { pts, pen, w, hl }.
+  const copied = data.strokes.map(st => (Array.isArray(st) ? { pts: st } : st)).filter(st => st && Array.isArray(st.pts) && st.pts.length > 0);
+  if (copied.length === 0 || !Array.isArray(copied[0].pts[0])) return false;
   const top = scroller.scrollTop, bottom = top + scroller.clientHeight;
   const inView = data.box.top >= top + 20 && data.box.bottom <= bottom - 100;
   let dx = 0, dy = inView ? 0 : top + 140 - data.box.top;
-  const first = data.strokes[0], start = first[0], end = first[first.length - 1];
+  const first = copied[0].pts, start = first[0], end = first[first.length - 1];
   const taken = (ox, oy) => [...strokes.values()].some(st => st.pts.length === first.length
     && Math.abs(st.pts[0][0] - (start[0] + ox)) < 1 && Math.abs(st.pts[0][1] - (start[1] + oy)) < 1
     && Math.abs(st.pts[st.pts.length - 1][0] - (end[0] + ox)) < 1 && Math.abs(st.pts[st.pts.length - 1][1] - (end[1] + oy)) < 1);
   for (let i = 0; i < 50 && taken(dx, dy); i++) { dx += 24; dy += 24; }
   const maxX = sheetWidth - 10, ids = [];
-  for (const pts of data.strokes.slice(0, 2000)) {
-    if (!Array.isArray(pts) || pts.length === 0) continue;
-    const moved = pts.slice(0, 5000).filter(q => Array.isArray(q) && isFinite(q[0]) && isFinite(q[1]))
+  for (const st of copied.slice(0, 2000)) {
+    const moved = st.pts.slice(0, 5000).filter(q => Array.isArray(q) && isFinite(q[0]) && isFinite(q[1]))
       .map(q => [Math.max(0, Math.min(maxX, Math.round((q[0] + dx) * 10) / 10)), Math.max(0, Math.round((q[1] + dy) * 10) / 10)]);
     if (moved.length === 0) continue;
-    const stroke = { id: ++maxId, pts: moved.length === 1 ? [moved[0], [moved[0][0] + 0.1, moved[0][1]]] : moved };
+    const stroke = { id: ++maxId, pts: moved.length === 1 ? [moved[0], [moved[0][0] + 0.1, moved[0][1]]] : moved, ...penOf(st) };
     strokes.set(stroke.id, stroke);
     send({ t: 'stroke', stroke });
     ids.push(stroke.id);
@@ -983,7 +1012,8 @@ const handlers = {
 
 // ---------- the picture Claude reads ----------
 
-// The new ink in black on white; with a context, what it was written over too: earlier writing in grey, Claude's replies in blue.
+// The new ink on white, in its pen's colour (plain ink in black); with a context, what it was written over too: earlier writing
+// faded (plain ink in grey), Claude's replies in blue.
 // This is the same recipe as the Windows app's InkSnapshot, drawn here because the browser has the handwriting font.
 async function makeSnapshot(m) {
   const fresh = m.ids.map(id => strokes.get(id)).filter(Boolean);
@@ -1031,8 +1061,8 @@ async function makeSnapshot(m) {
       await paintBlock(c, p.d, p.x, p.y);
     }
   }
-  for (const s of earlier) paintStroke(c, s.pts, '#8C9098');
-  for (const s of fresh) paintStroke(c, s.pts, '#000');
+  for (const s of inkOrder(earlier)) paintInk(c, s, snapshotColor(s, true));
+  for (const s of inkOrder(fresh)) paintInk(c, s, snapshotColor(s, false));
   return canvas.toDataURL('image/png').split(',')[1];
 }
 
@@ -1117,12 +1147,123 @@ function toast(message, seconds = 3.5) {
 
 function setErasing(on) {
   erasing = on;
-  $('pen').classList.toggle('on', !on);
   $('eraser').classList.toggle('on', on);
   inkCanvas.style.cursor = on ? 'cell' : 'crosshair';
+  renderPens();
 }
-$('pen').onclick = () => setErasing(false);
-$('eraser').onclick = () => setErasing(true);
+$('eraser').onclick = () => { closePenPicker(); setErasing(true); };
+
+// ---------- the pens ----------
+
+// Three pens and a highlighter sit in the tray. Tap one to write with it; tap the one in use again to change its colour and
+// width (a highlighter only its colour). They are remembered in this browser.
+const DEFAULT_PENS = [{ pen: 'ink' }, { pen: 'red' }, { pen: 'purple' }, { hl: true, pen: 'yellow' }];
+const PEN_ICON = 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z';
+const HL_ICON = 'm9 11-6 6v3h9l3-3M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4';
+const COLOR_NAMES = { ink: 'Ink', red: 'Red', green: 'Green', purple: 'Purple', orange: 'Orange', yellow: 'Yellow', pink: 'Pink' };
+const SIZE_NAMES = { fine: 'Fine', regular: 'Regular', bold: 'Bold', marker: 'Marker' };
+
+// A stroke's pen as it is sent and saved: only what isn't the default (plain ink, regular width), and only what there is.
+function penOf(x) {
+  const out = {}, table = x.hl ? HL_COLORS : PEN_COLORS;
+  if (x.hl) out.hl = true;
+  if (x.pen && Object.hasOwn(table, x.pen) && !(x.pen === 'ink' && !x.hl)) out.pen = x.pen;
+  else if (x.hl) out.pen = 'yellow';
+  if (!x.hl && typeof x.w === 'number' && isFinite(x.w) && x.w >= 0.5 && x.w <= 20 && x.w !== PEN) out.w = x.w;
+  return out;
+}
+let pens = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem('longhand.pens'));
+    if (Array.isArray(saved) && saved.length === DEFAULT_PENS.length) return saved.map((p, i) => (!!p?.hl === !!DEFAULT_PENS[i].hl ? penOf(p) : penOf(DEFAULT_PENS[i])));
+  } catch { }
+  return DEFAULT_PENS.map(penOf);
+})();
+let penIndex = (() => { try { return Math.min(pens.length - 1, Math.max(0, +localStorage.getItem('longhand.pen') || 0)); } catch { return 0; } })();
+function savePens() {
+  try { localStorage.setItem('longhand.pens', JSON.stringify(pens)); localStorage.setItem('longhand.pen', String(penIndex)); } catch { }
+}
+const sizeOf = p => SIZES.reduce((a, b) => (Math.abs(b[1] - strokeWidth(p)) < Math.abs(a[1] - strokeWidth(p)) ? b : a))[0];
+const penLabel = p => `${COLOR_NAMES[p.pen || 'ink']} ${p.hl ? 'highlighter' : 'pen, ' + SIZE_NAMES[sizeOf(p)].toLowerCase()}`;
+
+function svgIcon(path, color) {
+  const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), el = document.createElementNS(ns, 'path');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.style.stroke = color;
+  el.setAttribute('d', path);
+  svg.append(el);
+  return svg;
+}
+function renderPens() {
+  const box = $('pens');
+  box.replaceChildren();
+  pens.forEach((p, i) => {
+    const b = document.createElement('button'), on = i === penIndex && !erasing, color = strokeColor(p);
+    b.className = 'tool penSlot' + (on ? ' on' : '');
+    b.title = penLabel(p) + (on ? '. Tap again to change it.' : '');
+    b.setAttribute('aria-label', penLabel(p));
+    b.setAttribute('aria-pressed', on);
+    b.append(svgIcon(p.hl ? HL_ICON : PEN_ICON, p.hl ? (dark() ? '#E6C84A' : '#9C7F00') : color));
+    const bar = document.createElement('span');
+    bar.className = 'bar';
+    bar.style.background = color;
+    bar.style.height = Math.max(2, Math.round(p.hl ? 6 : strokeWidth(p))) + 'px';
+    b.append(bar);
+    b.onclick = () => {
+      if (on) { $('penPicker').hidden ? openPenPicker() : closePenPicker(); return; }
+      penIndex = i;
+      savePens();
+      closePenPicker();
+      setErasing(false);
+    };
+    box.append(b);
+  });
+}
+function openPenPicker() {
+  const picker = $('penPicker'), p = pens[penIndex];
+  const choice = (cls, on, label, onclick) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = cls + (on ? ' on' : '');
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.setAttribute('aria-pressed', on);
+    b.onclick = () => { onclick(); savePens(); renderPens(); openPenPicker(); };
+    return b;
+  };
+  const colors = document.createElement('div');
+  colors.className = 'row';
+  for (const name of Object.keys(p.hl ? HL_COLORS : PEN_COLORS)) {
+    const b = choice('swatch', (p.pen || 'ink') === name, COLOR_NAMES[name], () => { pens[penIndex] = penOf({ ...p, pen: name }); });
+    b.style.background = b.style.color = strokeColor({ pen: name, hl: p.hl });
+    colors.append(b);
+  }
+  const rows = [colors];
+  if (!p.hl) {
+    const sizes = document.createElement('div');
+    sizes.className = 'row';
+    for (const [name, w] of SIZES) {
+      const b = choice('size', sizeOf(p) === name, SIZE_NAMES[name], () => { pens[penIndex] = penOf({ ...p, w }); });
+      const dot = document.createElement('span');
+      dot.style.width = dot.style.height = w * 3 + 'px';
+      dot.style.background = strokeColor(p);
+      b.append(dot);
+      sizes.append(b);
+    }
+    rows.push(sizes);
+  }
+  picker.replaceChildren(...rows);
+  picker.setAttribute('aria-label', penLabel(p));
+  picker.hidden = false;
+  const slot = $('pens').children[penIndex].getBoundingClientRect(), tray = $('tray').getBoundingClientRect();
+  picker.style.left = Math.max(8, Math.min(innerWidth - picker.offsetWidth - 8, slot.left + slot.width / 2 - picker.offsetWidth / 2)) + 'px';
+  picker.style.bottom = (innerHeight - tray.top + 8) + 'px';
+}
+function closePenPicker() { $('penPicker').hidden = true; }
+document.addEventListener('pointerdown', e => { if (!e.target.closest?.('#penPicker, #pens')) closePenPicker(); }, true);
+renderPens();
+
 $('undo').onclick = () => send({ t: 'undo' });
 $('touch').onclick = () => {
   touchWrite = !touchWrite;
@@ -1158,6 +1299,7 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); send({ t: 'undo' }); }
   else if (selection && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); deleteSelection(); }
   else if (inkSel && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); deleteInk(); }
+  else if (e.key === 'Escape' && !$('penPicker').hidden) closePenPicker();
   else if (inkSel && e.key === 'Escape') clearInk();
   else if (selection && e.key === 'Escape') clearSelection();
   else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); send({ t: 'ask' }); }
@@ -2073,7 +2215,7 @@ addEventListener('resize', () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => { if (layout()) send({ t: 'width', width: sheetWidth }); }, 150);
 });
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { colorDrawings(); redraw(); });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { colorDrawings(); redraw(); renderPens(); if (!$('penPicker').hidden) openPenPicker(); });
 placeContents();
 layout();
 connect();

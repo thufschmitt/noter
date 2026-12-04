@@ -130,6 +130,14 @@ try
         await b.SendAsync(new { t = "stroke", stroke = new { id = 10, pts = Array.Empty<double[]>() } });
         await b.SendAsync(new { t = "undo" });
         Check("duplicate or empty strokes are ignored", await b.UntilAsync(l => l.Count(m => m.GetProperty("t").GetString() == "delete") >= 1));
+
+        // ----- pens -----
+        await b.SendAsync(new { t = "stroke", stroke = new { id = 3, pts = new[] { new[] { 100.0, 600.0 }, new[] { 200.0, 610.0 } }, pen = "red", w = 3.6 } });
+        await b.SendAsync(new { t = "stroke", stroke = new { id = 4, pts = new[] { new[] { 100.0, 640.0 }, new[] { 200.0, 640.0 } }, pen = "yellow", hl = true } });
+        await b.SendAsync(new { t = "stroke", stroke = new { id = 11, pts = new[] { new[] { 100.0, 680.0 }, new[] { 200.0, 680.0 } }, pen = "blue" } });
+        await b.SendAsync(new { t = "stroke", stroke = new { id = 12, pts = new[] { new[] { 100.0, 700.0 }, new[] { 200.0, 700.0 } }, pen = "yellow" } });
+        await b.SendAsync(new { t = "stroke", stroke = new { id = 13, pts = new[] { new[] { 100.0, 720.0 }, new[] { 200.0, 720.0 } }, w = 400.0 } });
+        await Task.Delay(200);
     }
     await Task.Delay(300);
     Check("the page was saved to the data folder", File.Exists(Path.Combine(data, "conversations", conversation, "notes.json")) && File.Exists(Path.Combine(data, "conversations", conversation, "ink.json")) && File.Exists(Path.Combine(data, "conversations.json")));
@@ -139,6 +147,11 @@ try
     {
         Check("reopening restores the reply and the ink", await b.UntilAsync(l => l.Any(m => m.GetProperty("t").GetString() == "page")) && b.Of("note").Any(n => !n.GetProperty("hint").GetBoolean() && n.GetProperty("text").GetString() == "You have a standup at 9.") && b.Last("page")!.Value.GetProperty("strokes").EnumerateArray().Any(s => s.GetProperty("id").GetInt32() == 1));
         Check("new strokes carry on from the saved ones", b.Last("page")!.Value.GetProperty("maxId").GetInt32() >= 1);
+        var savedInk = b.Last("page")!.Value.GetProperty("strokes").EnumerateArray().ToDictionary(s => s.GetProperty("id").GetInt32());
+        Check("a stroke keeps its pen: colour and width", savedInk.TryGetValue(3, out var red) && red.GetProperty("pen").GetString() == "red" && red.GetProperty("w").GetDouble() == 3.6 && !red.TryGetProperty("hl", out _));
+        Check("and a highlighter stays a highlighter", savedInk.TryGetValue(4, out var hl) && hl.GetProperty("pen").GetString() == "yellow" && hl.GetProperty("hl").GetBoolean());
+        Check("plain ink is saved as before, with no pen", savedInk.TryGetValue(1, out var plain) && !plain.TryGetProperty("pen", out _) && !plain.TryGetProperty("w", out _));
+        Check("a pen there isn't (the model's blue, a highlighter colour on a pen, a huge width) is refused", !savedInk.ContainsKey(11) && !savedInk.ContainsKey(12) && !savedInk.ContainsKey(13));
 
         // ----- symbols reach Claude -----
         HttpRequestMessage Req(HttpMethod m, string path, string? json = null) { var r = new HttpRequestMessage(m, path); r.Headers.Add("X-Longhand", "1"); if (json is not null) r.Content = new StringContent(json, Encoding.UTF8, "application/json"); return r; }

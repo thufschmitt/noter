@@ -383,6 +383,57 @@ await shot('10b-ink-pasted');
 await pasteOnPage('Bread, milk, eggs');
 check('pasted text becomes a typed note', await until(`[...document.querySelectorAll('.note.typed')].some(n => n.textContent === 'Bread, milk, eggs')`));
 
+// ----- The pens: pick one in the tray, change it with the picker, and it writes (and is read by the model) in its colour -----
+await evaluate(`document.getElementById('newConversation').click()`);
+await until(`document.querySelectorAll('.note').length === 0 && strokes.size === 0`);
+const slot = i => evaluate(`document.querySelectorAll('#pens button')[${i}].click()`);
+check('the tray has three pens and a highlighter, the first in use', await evaluate(`document.querySelectorAll('#pens button').length === 4 && document.querySelectorAll('#pens button.on').length === 1 && document.querySelector('#pens button').classList.contains('on')`));
+await slot(1);
+check('tapping another pen writes with it, with no picker', await evaluate(`penIndex === 1 && document.getElementById('penPicker').hidden && document.querySelectorAll('#pens button')[1].classList.contains('on')`));
+await slot(1);
+check('tapping the pen in use again opens its picker: five colours, four widths', await evaluate(`!document.getElementById('penPicker').hidden && document.querySelectorAll('#penPicker .swatch').length === 5 && document.querySelectorAll('#penPicker .size').length === 4`));
+await evaluate(`document.querySelectorAll('#penPicker .size')[2].click()`);
+check('picking a width changes the pen, and the picker stays open', await evaluate(`pens[1].pen === 'red' && pens[1].w === 3.6 && !document.getElementById('penPicker').hidden && JSON.parse(localStorage.getItem('longhand.pens'))[1].w === 3.6`));
+await shot('11-pen-picker');
+await key('Escape', 'Escape', 27);
+check('Escape puts the picker away', await evaluate(`document.getElementById('penPicker').hidden`));
+const px = await evaluate(`document.getElementById('sheet').getBoundingClientRect().left`);
+await stroke([[px + 120, 200], [px + 180, 230], [px + 240, 200]]);
+check('the stroke is written with the pen: red, bold', await until(`strokes.size === 1 && [...strokes.values()][0].pen === 'red' && [...strokes.values()][0].w === 3.6`));
+await slot(3);
+await slot(3);
+check('the highlighter\'s picker has its own colours and no widths', await evaluate(`document.querySelectorAll('#penPicker .swatch').length === 4 && document.querySelectorAll('#penPicker .size').length === 0`));
+await evaluate(`document.querySelectorAll('#penPicker .swatch')[2].click()`);
+await stroke([[px + 100, 215], [px + 260, 215]]);
+check('the highlighter marks see-through, in the colour picked', await until(`strokes.size === 2 && [...strokes.values()][1].hl === true && [...strokes.values()][1].pen === 'pink'`));
+await shot('11b-pens-written');
+// The picture the model reads: the red stroke in red, the highlighter in pink, on white.
+const colours = await evaluate(`(async () => {
+  const b64 = await makeSnapshot({ ids: [...strokes.keys()], earlier: [], replies: [] });
+  const img = await loadImage('data:image/png;base64,' + b64), c = document.createElement('canvas');
+  c.width = img.width; c.height = img.height;
+  const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height).data; let red = 0, pink = 0, black = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i] > 150 && d[i + 1] < 80 && d[i + 2] < 80) red++;
+    else if (d[i] > 240 && d[i + 1] > 180 && d[i + 1] < 235 && d[i + 2] > 205 && d[i + 2] < 240) pink++;
+    else if (d[i] < 40 && d[i + 1] < 40 && d[i + 2] < 40) black++;
+  }
+  return JSON.stringify({ red, pink, black });
+})()`);
+const seen = JSON.parse(colours);
+check('the model sees the pens\' colours: red ink and a pink highlight, no black', seen.red > 50 && seen.pink > 50 && seen.black === 0);
+const lasso2 = [[px + 90, 170], [px + 280, 170], [px + 280, 260], [px + 90, 260], [px + 90, 172]];
+await barrel('mousePressed', ...lasso2[0]);
+for (const q of lasso2.slice(1)) { await barrel('mouseMoved', ...q); await sleep(16); }
+await barrel('mouseReleased', ...lasso2[lasso2.length - 1]);
+await until(`inkSel && inkSel.size === 2`);
+const penCopied = await evaluate(`(() => { const dt = new DataTransfer(); document.dispatchEvent(new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true })); return dt.getData('text/plain'); })()`);
+await pasteOnPage(penCopied);
+check('copied and pasted ink keeps its pens', await until(`strokes.size === 4`) && await evaluate(`[...strokes.values()].slice(2).map(s => (s.pen || '') + (s.hl ? '/hl' : '') + (s.w || '')).join(',') === 'red3.6,pink/hl'`));
+await slot(0);
+check('back to the first pen', await evaluate(`penIndex === 0 && !erasing`));
+
 // ----- Longhand Score: a head and its stem written on the staff become a quarter note, the ink comes off, undo takes it back -----
 await call('Page.navigate', { url: pageUrl.replace(/\/?$/, '/') + 'score' });
 check('the score app opens on empty staves', await until(`document.querySelector('#engraving svg') !== null && typeof pending !== 'undefined'`));

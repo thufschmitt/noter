@@ -128,10 +128,8 @@
             BorderThickness="1"
             CornerRadius="26">
             <StackPanel Orientation="Horizontal" Spacing="4">
-                <ToggleButton x:Name="PenButton" IsChecked="True" Click="Pen_Click" Style="{StaticResource ToolToggle}"
-                              ToolTipService.ToolTip="Pen" AutomationProperties.Name="Pen">
-                    <FontIcon Glyph="&#xE76D;" FontSize="18" />
-                </ToggleButton>
+                <!-- The pens: three and a highlighter, each in its colour (built in code, MainPage.Pens.cs). -->
+                <StackPanel x:Name="PenSlots" Orientation="Horizontal" Spacing="4" AutomationProperties.Name="Pens" />
                 <ToggleButton x:Name="EraserButton" Click="Eraser_Click" Style="{StaticResource ToolToggle}"
                               ToolTipService.ToolTip="Eraser. The pen's eraser end works too." AutomationProperties.Name="Eraser">
                     <FontIcon Glyph="&#xE75C;" FontSize="18" />

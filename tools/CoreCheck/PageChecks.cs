@@ -203,7 +203,7 @@ static class PageChecks
         session.StrokesCollected(new[] { over });
         await session.AskAsync();
         check("ink over a reply sends the reply along", view.LastContext is { } ctx && ctx.Replies.Contains(reply) && ctx.EarlierInk.Contains(first) && !ctx.EarlierInk.Contains(over));
-        check("Claude is told the picture has earlier parts", api.Requests.Last(r => r.Path.EndsWith("/responses")).Body.Contains("grey ink"));
+        check("Claude is told the picture has earlier parts", api.Requests.Last(r => r.Path.EndsWith("/responses")).Body.Contains("grey and faded ink"));
         check("that answer is at the end, away from the annotation", session.Notes.Where(n => !n.IsHint).Max(n => n.Y) > 440);
 
         // ----- undo -----

@@ -113,6 +113,7 @@ public sealed partial class MainPage : Page, IPageView
 
     async Task OnLoadedAsync()
     {
+        LoadPens();
         ApplyTheme(recolorInk: false);
         Window.Current.CoreWindow.KeyDown += OnWindowKeyDown;
         Window.Current.CoreWindow.KeyDown += OnClipboardKeyDown;
@@ -373,25 +374,10 @@ public sealed partial class MainPage : Page, IPageView
         _trayLine.Color = dark ? Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1F, 0x1E, 0x28, 0x3C);
         _uiText.Color = dark ? Hex(0xE6E8EC) : Hex(0x2A2F37);
 
-        var ink = dark ? Hex(0xE6E8EC) : Hex(0x22262C);
-        var attrs = new InkDrawingAttributes
-        {
-            Color = ink,
-            Size = new Size(2.4, 2.4),
-            FitToCurve = true,
-            IgnorePressure = false,
-            PenTip = PenTipShape.Circle,
-        };
-        Ink.InkPresenter.UpdateDefaultDrawingAttributes(attrs);
+        UpdatePenAttributes();
+        UpdatePenButtons();
         if (recolorInk)
-        {
-            foreach (var stroke in Strokes.GetStrokes())
-            {
-                var a = stroke.DrawingAttributes;
-                a.Color = ink;
-                stroke.DrawingAttributes = a;
-            }
-        }
+            foreach (var stroke in Strokes.GetStrokes()) Recolor(stroke);
     }
 
     static Color Hex(int rgb) => Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
@@ -552,14 +538,15 @@ public sealed partial class MainPage : Page, IPageView
 
     // ---------- toolbar ----------
 
-    void Pen_Click(object sender, RoutedEventArgs e) => SetErasing(false);
     void Eraser_Click(object sender, RoutedEventArgs e) => SetErasing(true);
 
     void SetErasing(bool erasing)
     {
+        _erasing = erasing;
         Ink.InkPresenter.InputProcessingConfiguration.Mode = erasing ? InkInputProcessingMode.Erasing : InkInputProcessingMode.Inking;
-        PenButton.IsChecked = !erasing;
         EraserButton.IsChecked = erasing;
+        UpdatePenAttributes();
+        UpdatePenButtons();
     }
 
     void Touch_Click(object sender, RoutedEventArgs e)
@@ -1251,7 +1238,7 @@ public sealed partial class MainPage : Page, IPageView
     {
         _inkSelected = false;
         if (_inkFrame is not null) _inkFrame.Visibility = Visibility.Collapsed;
-        ApplyTheme(recolorInk: true); // loaded strokes take the current theme's ink colour
+        ApplyTheme(recolorInk: true); // loaded strokes take the current theme's value of their colour
         LayoutSheet();
         Scroller.ChangeView(null, 0, null);
     }

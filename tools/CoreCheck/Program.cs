@@ -202,5 +202,17 @@ await DayChecks.RunAsync(Check);
 HandwritingChecks.Run(Check);
 ScoreChecks.Run(Check);
 
+// ----- pens -----
+Check("no pen is the model's blue", !Pens.PenColors.Contains("blue") && !Pens.HighlighterColors.Contains("blue"));
+Check("a pen colour follows the theme", Pens.Value("red", false, dark: false) == Layout.Palette["red"].Light && Pens.Value("red", false, dark: true) == Layout.Palette["red"].Dark);
+Check("plain ink is the page's ink", Pens.Value(Pens.Ink, false, false) == "#22262C" && Pens.Value(Pens.Ink, false, true) == "#E6E8EC");
+Check("a colour is found from its value in either theme", Pens.NameOf(0xFF, 0x8A, 0x80, false) == "red" && Pens.NameOf(0xC6, 0x28, 0x28, false) == "red" && Pens.NameOf(0xFF, 0xE1, 0x4D, true) == "yellow");
+Check("ink of any other colour (pasted from another app) is plain ink", Pens.NameOf(0x12, 0x34, 0x56, false) == Pens.Ink && Pens.NameOf(0x12, 0x34, 0x56, true) == "yellow");
+Check("the model sees new plain ink in black and earlier in grey", Pens.SnapshotValue(null, false, false) == "#000000" && Pens.SnapshotValue(Pens.Ink, false, true) == "#8C9098");
+Check("and a coloured pen in its colour, faded when it is earlier", Pens.SnapshotValue("green", false, false) == "#2E7D32" && Pens.SnapshotValue("green", false, true) == "#97BE99");
+var pens = PenSlot.Parse(PenSlot.Format(new[] { new PenSlot("green", "bold", false), new PenSlot(Pens.Ink, "fine", false), new PenSlot("orange", "marker", false), new PenSlot("pink", "regular", true) }));
+Check("the tray's pens are saved and read back", pens[0] == new PenSlot("green", "bold", false) && pens[2].Width == 5.5 && pens[3] is { Highlighter: true, Color: "pink", Width: Pens.HighlighterWidth });
+Check("a damaged or old save gives the default pens", PenSlot.Parse(null).SequenceEqual(PenSlot.Defaults) && PenSlot.Parse("blue/huge,,hl:red").SequenceEqual(PenSlot.Defaults));
+
 Console.WriteLine(failures == 0 ? "All checks passed." : $"{failures} check(s) failed.");
 return failures == 0 ? 0 : 1;
