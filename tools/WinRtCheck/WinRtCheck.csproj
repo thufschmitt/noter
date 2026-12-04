@@ -11,6 +11,7 @@
   <ItemGroup>
     <Compile Include="..\..\Longhand\Services\InkSnapshot.cs" />
     <Compile Include="..\..\Longhand\Services\SignInStore.cs" />
+    <Compile Include="..\..\Longhand\Services\MistralKeyStore.cs" />
     <Compile Include="..\..\Longhand\Services\ModelStore.cs" />
     <Compile Include="..\..\Longhand\Services\ConnectorStore.cs" />
     <Compile Include="..\..\Longhand\Services\WindowsStorage.cs" />
