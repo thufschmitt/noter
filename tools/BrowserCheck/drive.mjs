@@ -437,6 +437,18 @@ await pasteOnPage(penCopied);
 check('copied and pasted ink keeps its pens', await until(`strokes.size === 4`) && await evaluate(`[...strokes.values()].slice(2).map(s => (s.pen || '') + (s.hl ? '/hl' : '') + (s.w || '')).join(',') === 'red3.6,pink/hl'`));
 await slot(0);
 check('back to the first pen', await evaluate(`penIndex === 0 && !erasing`));
+// ----- Saving the page as a PDF: the whole page's ink goes on the paper as vectors, and the tray stays off it -----
+await evaluate(`preparePrint()`);
+check('for printing, every stroke is drawn in the SVG over the sheet', await evaluate(`document.querySelectorAll('#printInk path').length === strokes.size && document.querySelector('#printInk path[stroke-opacity]') !== null`));
+const pdf = await call('Page.printToPDF', { preferCSSPageSize: true, printBackground: true });
+const pdfBytes = Buffer.from(pdf.result?.data ?? '', 'base64');
+fs.writeFileSync(`${outDir}/12-page.pdf`, pdfBytes);
+const mediaBox = pdfBytes.toString('latin1').match(/\/MediaBox\s*\[\s*0 0 ([\d.]+) ([\d.]+)\s*\]/);
+const sheetPx = await evaluate(`sheetWidth`);
+check('the PDF has one page as wide as the sheet, an A4 page tall', pdfBytes.subarray(0, 5).toString() === '%PDF-' && (pdfBytes.toString('latin1').match(/\/Type\s*\/Page\b/g) || []).length === 1
+  && mediaBox && Math.abs(+mediaBox[1] - sheetPx * 0.75) < 1 && Math.abs(+mediaBox[2] / +mediaBox[1] - Math.SQRT2) < 0.05);
+await evaluate(`finishPrint()`);
+check('after printing the page is as it was', await evaluate(`!document.getElementById('printInk') && !printing`));
 
 // ----- Longhand Score: a head and its stem written on the staff become a quarter note, the ink comes off, undo takes it back -----
 await call('Page.navigate', { url: pageUrl.replace(/\/?$/, '/') + 'score' });

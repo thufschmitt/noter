@@ -206,3 +206,15 @@ body.typing #toast { bottom: 150px; }
 #google label input, .calendars label input { margin: 3px 0 0; flex: none; width: auto; min-width: 0; }
 .calendars label { margin: 2px 0; }
 #selection .knob.resize { left: 50%; top: 100%; cursor: ns-resize; }
+
+/* Saving the page as a PDF (printing): only the sheet, its ink redrawn whole as #printInk (see preparePrint in app.js), with its colours. */
+#printInk { display: none; }
+@media print {
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  html, body { height: auto; background: var(--paper); }
+  #scroller { position: static; overflow: visible; }
+  #sheet { margin: 0; box-shadow: none; min-height: 0; overflow: hidden; }
+  #ink, #tray, #toast, #penPicker, #typebar, #scrim, #contents, #pullTab, #selection, #daybar button, dialog { display: none !important; }
+  #printInk { display: block; position: absolute; left: 0; top: 0; z-index: 3; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  #pageTitle { border-bottom-color: transparent; }
+}

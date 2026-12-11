@@ -1272,6 +1272,68 @@ $('touch').onclick = () => {
 };
 $('ask').onclick = () => send({ t: 'ask' });
 
+// ---------- saving the page as a PDF ----------
+
+// The browser makes the PDF: the button opens its print dialog, where "Save as PDF" is one of the printers (Ctrl+P does the same).
+// The ink canvas only ever holds what is in view, so for printing the whole page's ink is drawn again as one SVG over the sheet,
+// in vectors. The paper is as wide as the sheet and an A4 page tall, cut on a rule, so the page prints as it looks on the screen,
+// in the theme it is shown in; the tray, the contents and the dialogs stay off the paper.
+let printing = null;
+
+function inkSvg(height) {
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+  svg.id = 'printInk';
+  svg.setAttribute('width', sheetWidth);
+  svg.setAttribute('height', height);
+  svg.setAttribute('viewBox', `0 0 ${sheetWidth} ${height}`);
+  for (const s of inkOrder([...strokes.values()])) {
+    const pts = s.pts, at = p => `${p[0]} ${p[1]}`;
+    let d = 'M' + at(pts[0]);
+    if (pts.length === 1) d += `L${pts[0][0] + 0.01} ${pts[0][1]}`;
+    for (let i = 1; i < pts.length - 1; i++) d += `Q${at(pts[i])} ${(pts[i][0] + pts[i + 1][0]) / 2} ${(pts[i][1] + pts[i + 1][1]) / 2}`;
+    if (pts.length > 1) d += 'L' + at(pts[pts.length - 1]);
+    const path = document.createElementNS(NS, 'path');
+    path.setAttribute('d', d);
+    path.setAttribute('stroke', strokeColor(s));
+    path.setAttribute('stroke-width', strokeWidth(s));
+    if (s.hl) path.setAttribute('stroke-opacity', HL_ALPHA);
+    svg.append(path);
+  }
+  return svg;
+}
+
+function preparePrint() {
+  if (printing) return;
+  const pageHeight = Math.max(LINE, Math.round(sheetWidth * Math.SQRT2 / LINE) * LINE);
+  const height = Math.max(1, Math.ceil((contentBottom() + LINE / 2) / pageHeight)) * pageHeight;
+  const style = document.createElement('style');
+  style.textContent = `@page { size: ${sheetWidth}px ${pageHeight}px; margin: 0; }
+@media print { #sheet { width: ${sheetWidth}px !important; height: ${height}px !important; } }`;
+  const svg = inkSvg(height);
+  document.head.append(style);
+  sheet.append(svg);
+  // The title the browser suggests for the file.
+  const name = !calendarMode && (conversationState?.name || conversationState?.auto);
+  printing = { style, svg, title: document.title };
+  if (name) document.title = name;
+}
+
+function finishPrint() {
+  if (!printing) return;
+  printing.style.remove();
+  printing.svg.remove();
+  document.title = printing.title;
+  printing = null;
+}
+
+addEventListener('beforeprint', preparePrint);
+addEventListener('afterprint', finishPrint);
+$('exportPdf').onclick = () => {
+  preparePrint();
+  window.print();
+  // Some browsers return from print() before the dialog closes; afterprint puts the page back then.
+};
+
 // ---------- typing ----------
 
 function showTypeBar(on) {
