@@ -34,29 +34,7 @@ public sealed partial class MainPage
     {
         var d = v.Drawing;
         var old = v.Host;
-        v.Built = null;
-        v.Scene = null;
-        FrameworkElement? host = null;
-        try
-        {
-            if (Blocks.IsLayout(d.Markup) && LayoutXaml.Build(d.Markup, CurrentLayoutStyle()) is { } built)
-            {
-                v.Built = built;
-                host = built.Root;
-            }
-            else if (!Blocks.IsLayout(d.Markup) && SvgScene.Parse(d.Markup) is { } scene)
-            {
-                v.Scene = scene;
-                host = SvgXaml.Build(scene, _claudeInk.Color, _handFont);
-            }
-        }
-        catch (Exception)
-        {
-            // Building is new code that can't be tried here: a block that can't be built is said so in words, never a crash.
-            v.Built = null;
-            v.Scene = null;
-            host = null;
-        }
+        var host = BuildBlock(d, out v.Built, out v.Scene);
         if (host is null)
         {
             host = new TextBlock { Text = "(a drawing that couldn't be shown)", FontFamily = _handFont, FontSize = 20, Foreground = _muted };
@@ -72,6 +50,30 @@ public sealed partial class MainPage
         v.Host = host;
         NoteLayer.Children.Add(host);
         SizeHost(v);
+    }
+
+    /// <summary>The controls of a block, built from its markup (each call builds new ones); null if it can't be built.</summary>
+    FrameworkElement? BuildBlock(DrawingModel d, out BuiltLayout? built, out SvgScene? scene)
+    {
+        built = null;
+        scene = null;
+        try
+        {
+            if (Blocks.IsLayout(d.Markup))
+            {
+                built = LayoutXaml.Build(d.Markup, CurrentLayoutStyle());
+                return built?.Root;
+            }
+            scene = SvgScene.Parse(d.Markup);
+            return scene is null ? null : SvgXaml.Build(scene, _claudeInk.Color, _handFont);
+        }
+        catch (Exception)
+        {
+            // Building is new code that can't be tried here: a block that can't be built is said so in words, never a crash.
+            built = null;
+            scene = null;
+            return null;
+        }
     }
 
     void RebuildDrawings()

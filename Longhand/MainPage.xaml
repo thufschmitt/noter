@@ -149,6 +149,13 @@
                               ToolTipService.ToolTip="Type a note" AutomationProperties.Name="Type a note">
                     <FontIcon Glyph="&#xE765;" FontSize="18" />
                 </ToggleButton>
+                <Button x:Name="SavePdfButton" Click="SavePdf_Click" Style="{StaticResource ToolButton}"
+                        ToolTipService.ToolTip="Save the page as a PDF, or print it (Ctrl+P)" AutomationProperties.Name="Save the page as a PDF">
+                    <Button.KeyboardAccelerators>
+                        <KeyboardAccelerator Modifiers="Control" Key="P" />
+                    </Button.KeyboardAccelerators>
+                    <FontIcon Glyph="&#xE749;" FontSize="18" />
+                </Button>
                 <Button x:Name="SettingsButton" Click="Settings_Click" Style="{StaticResource ToolButton}"
                         ToolTipService.ToolTip="API key" AutomationProperties.Name="API key settings">
                     <FontIcon Glyph="&#xE713;" FontSize="18" />
