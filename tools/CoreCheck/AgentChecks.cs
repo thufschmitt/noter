@@ -311,6 +311,22 @@ static class AgentChecks
         check("a tall block is limited in height, keeping its shape", Math.Abs(h - 480) < 1e-9 && Math.Abs(w - 240) < 1e-9 && Blocks.Fit(2, 560, 480) == (560, 280) && Blocks.Fit(0.1, 600).Height == Blocks.MaxHeight);
     }
 
+    /// <summary>The clipboard tool hands the text to the platform as it is, and says what the platform said.</summary>
+    public static async Task ClipboardAsync(Action<string, bool> check)
+    {
+        string? copied = null;
+        var tool = new ClipboardTool((text, _) => { copied = text; return Task.FromResult("Copied to the clipboard."); });
+        check("the clipboard tool is offered with its text required", tool.Definition.Name == ClipboardTool.ToolName
+            && tool.Definition.Parameters.GetProperty("required")[0].GetString() == "text");
+        var result = await ToolRunner.RunAsync(new IAgentTool[] { tool }, ClipboardTool.ToolName, "{\"text\":\"Dear Anna,\\n  see you at 3.\"}", default);
+        check("the clipboard gets the text exactly, and the model what happened", copied == "Dear Anna,\n  see you at 3." && result == "Copied to the clipboard.");
+        copied = null;
+        var empty = await ToolRunner.RunAsync(new IAgentTool[] { tool }, ClipboardTool.ToolName, "{\"text\":\"\"}", default);
+        var missing = await ToolRunner.RunAsync(new IAgentTool[] { tool }, ClipboardTool.ToolName, "{}", default);
+        var huge = await ToolRunner.RunAsync(new IAgentTool[] { tool }, ClipboardTool.ToolName, JsonSerializer.Serialize(new { text = new string('a', ClipboardTool.MaxLength + 1) }), default);
+        check("nothing, no text or too much text copies nothing, and the model is told", copied is null && empty.StartsWith("Error:") && missing.StartsWith("Error:") && huge.StartsWith("Error:"));
+    }
+
     static IReadOnlyDictionary<string, JsonElement> Args(string json) =>
         JsonDocument.Parse(json).RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone());
 }

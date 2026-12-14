@@ -66,6 +66,7 @@ button.accent:hover:not(:disabled) { background: var(--accent); filter: brightne
 @keyframes spin { to { transform: rotate(360deg); } }
 
 #toast { position: fixed; z-index: 11; left: 50%; bottom: 76px; transform: translateX(-50%); max-width: min(92vw, 520px); padding: 10px 14px; border-radius: 10px; background: var(--tray); border: 1px solid var(--trayline); box-shadow: 0 4px 18px rgba(0, 0, 0, .18); font-size: 13px; }
+#toast .toastCopy { margin-left: 8px; padding: 3px 12px; border-radius: 6px; border: 1px solid var(--trayline); background: var(--paper); color: inherit; font: inherit; cursor: pointer; }
 
 /* The contents: a ruled index sheet of the notebook, in the same hand as the model's notes. */
 :root { --panel: 300px; --edge: var(--panel); }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Longhand.Services;
 using Windows.ApplicationModel.DataTransfer;
@@ -18,7 +19,8 @@ namespace Longhand;
 /// <summary>
 /// The clipboard: your own ink, circled with the lasso when it takes no part of a layout, is copied (Ctrl+C), cut (Ctrl+X) or
 /// deleted (Delete), in Windows' own ink format, so it pastes into other ink apps too. Ctrl+V pastes ink from the clipboard as new
-/// writing (left selected), or the clipboard's text as a typed note, as if typed in the box.
+/// writing (left selected), or the clipboard's text as a typed note, as if typed in the box. The model can copy text too
+/// (<see cref="ClipboardTool"/>).
 /// </summary>
 public sealed partial class MainPage
 {
@@ -138,6 +140,31 @@ public sealed partial class MainPage
             }
         }
         ShowToast("Only text and ink can be pasted on the page.");
+    }
+
+    /// <summary>Puts text the model asked for on the clipboard, on the UI thread; says what happened, for the model.</summary>
+    async Task<string> CopyForModelAsync(string text, CancellationToken ct)
+    {
+        string result = "";
+        await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
+        {
+            try
+            {
+                var package = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
+                package.SetText(text);
+                Clipboard.SetContent(package);
+                // Kept after the app closes, so it can still be pasted then.
+                Clipboard.Flush();
+                result = "Copied to the clipboard.";
+                ShowToast("Copied to the clipboard.", 2);
+            }
+            catch (Exception ex)
+            {
+                // Windows only lets the app in front use the clipboard.
+                result = "Not copied: Windows refused (" + ex.Message.Trim() + "). The user can try again with Longhand in front.";
+            }
+        });
+        return result;
     }
 
     void OnClipboardKeyDown(CoreWindow sender, KeyEventArgs args) => Safe(() =>

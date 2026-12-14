@@ -13,13 +13,16 @@ public sealed class WindowsPageData : IPageData, IDayData
     readonly Func<InkStrokeContainer> _ink;
     readonly McpOAuth _oauth;
     readonly Nextcloud _nextcloud;
+    readonly Func<string, CancellationToken, Task<string>> _copy;
 
     /// <param name="ink">The page's ink, which is loaded into and saved from the canvas the user writes on.</param>
-    public WindowsPageData(Func<InkStrokeContainer> ink, McpOAuth oauth, Nextcloud nextcloud)
+    /// <param name="copy">Puts text the model asks for on the clipboard (see <see cref="ClipboardTool"/>).</param>
+    public WindowsPageData(Func<InkStrokeContainer> ink, McpOAuth oauth, Nextcloud nextcloud, Func<string, CancellationToken, Task<string>> copy)
     {
         _ink = ink;
         _oauth = oauth;
         _nextcloud = nextcloud;
+        _copy = copy;
     }
 
     public CodexSignIn? SignIn => SignInStore.Load();
@@ -50,13 +53,13 @@ public sealed class WindowsPageData : IPageData, IDayData
     public Task DeletePageAsync(string id) => ConversationStore.DeleteAsync(id);
 
     /// <summary>
-    /// The model gets the calendar while a Nextcloud account is connected, and the tools of the connected apps (Longhand calls
+    /// The model can always copy text to the clipboard. It gets the calendar while a Nextcloud account is connected, and the tools of the connected apps (Longhand calls
     /// them itself); apps whose sign-in can't be renewed or that can't be reached are left out and named. A renewed ChatGPT
     /// sign-in is saved at once, since the old refresh token stops working when it is used.
     /// </summary>
     public async Task<PreparedAsk> PrepareAskAsync(CodexSignIn? signIn, string model, CancellationToken ct)
     {
-        var tools = new List<IAgentTool>();
+        var tools = new List<IAgentTool> { new ClipboardTool(_copy) };
         var settings = WindowsSettings.Local;
         var nextcloud = NextcloudStore.Load();
         if (nextcloud is not null) tools.AddRange(CalendarTools.For(_nextcloud, nextcloud, calendars: NextcloudStore.Calendars(), defaultCalendar: DefaultCalendar.For(settings, DefaultCalendar.Nextcloud)));

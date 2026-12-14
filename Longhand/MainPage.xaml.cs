@@ -54,7 +54,7 @@ public sealed partial class MainPage : Page, IPageView
     public MainPage()
     {
         InitializeComponent();
-        _data = new WindowsPageData(() => Ink.InkPresenter.StrokeContainer, _oauth, _nextcloud);
+        _data = new WindowsPageData(() => Ink.InkPresenter.StrokeContainer, _oauth, _nextcloud, CopyForModelAsync);
         _session = new PageSession(this, _data, calendarDay: AppKind.IsCalendar);
 
         var presenter = Ink.InkPresenter;

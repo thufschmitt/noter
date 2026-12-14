@@ -896,6 +896,18 @@ const handlers = {
     for (const el of doc.querySelectorAll('[id]')) if (/^e\d+$/.test(el.id)) items[el.id] = pageRect(d, el);
     reply(m, { top: r.top, pxPerMinute: perMinute, from, to: from + Math.round((r.bottom - r.top) / perMinute), left: r.left, right: r.right, items });
   },
+  // The model copies text to the clipboard. A browser may refuse unless the user has just done something (Ask was a while ago,
+  // or the tab isn't focused): then a button in the toast copies it on a tap.
+  async copy(m) {
+    try {
+      await navigator.clipboard.writeText(m.text);
+      reply(m, 'copied');
+      toast('Copied to the clipboard.', 2);
+    } catch {
+      reply(m, 'tap');
+      copyToast(m.text);
+    }
+  },
   // The calendar app: the title of an event drawn on the day, typed, since a browser can't read handwriting. Skip leaves it out.
   title(m) {
     const dialog = $('eventTitle'), input = $('eventTitleInput');
@@ -1143,6 +1155,23 @@ function toast(message, seconds = 3.5) {
   box.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { box.hidden = true; }, seconds * 1000);
+}
+
+// A toast with a Copy button, for text the browser wouldn't let the page copy on its own.
+function copyToast(text) {
+  toast('The answer has text for your clipboard. ', 30);
+  const button = document.createElement('button');
+  button.className = 'toastCopy';
+  button.textContent = 'Copy';
+  button.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Copied to the clipboard.', 2);
+    } catch {
+      toast("The browser wouldn't let the page copy to the clipboard.");
+    }
+  };
+  $('toast').append(button);
 }
 
 function setErasing(on) {

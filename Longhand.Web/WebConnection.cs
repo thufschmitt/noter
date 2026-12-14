@@ -466,6 +466,18 @@ public sealed class WebConnection : IPageView, IPageData, IDayData
         return double.IsFinite(g.Top) && g.PxPerMinute > 0 && double.IsFinite(g.Left) && double.IsFinite(g.Right) && g.To > g.From ? g : null;
     }
 
+    /// <summary>
+    /// The browser copies text the model asked for. It may only write the clipboard right after the user did something, so when it
+    /// can't, it shows a button that copies on a tap, and the model is told to say so.
+    /// </summary>
+    async Task<string> CopyAsync(string text, CancellationToken ct)
+    {
+        var v = await RequestAsync("copy", MeasureTimeout, ("text", text));
+        return v.ValueKind == JsonValueKind.String && v.GetString() == "copied"
+            ? "Copied to the clipboard."
+            : "Not copied yet: the browser wouldn't let the page write to the clipboard on its own. The page shows a Copy button; the user taps it to copy the text.";
+    }
+
     /// <summary>A browser can't read handwriting, so the user types the title of each event they drew; null skips it.</summary>
     public async Task<string?> EventTitleAsync(IReadOnlyList<uint> words, string when, string? current = null)
     {
@@ -529,13 +541,13 @@ public sealed class WebConnection : IPageView, IPageData, IDayData
     public Task DeletePageAsync(string id) => _store.DeletePageAsync(id);
 
     /// <summary>
-    /// The model gets the calendar while a Nextcloud account is connected, and the tools of the connected apps (Longhand calls
-    /// them itself); apps whose sign-in can't be renewed or that can't be reached are left out and named. A renewed ChatGPT
-    /// sign-in is saved at once, since the old refresh token stops working when it is used.
+    /// The model can always copy text to the clipboard. It gets the calendar while a Nextcloud account is connected, and the tools
+    /// of the connected apps (Longhand calls them itself); apps whose sign-in can't be renewed or that can't be reached are left
+    /// out and named. A renewed ChatGPT sign-in is saved at once, since the old refresh token stops working when it is used.
     /// </summary>
     public async Task<PreparedAsk> PrepareAskAsync(CodexSignIn? signIn, string model, CancellationToken ct)
     {
-        var tools = new List<IAgentTool>();
+        var tools = new List<IAgentTool> { new ClipboardTool(CopyAsync) };
         var nextcloud = _store.Nextcloud.Load();
         if (nextcloud is not null) tools.AddRange(CalendarTools.For(_apps.NextcloudClient, nextcloud, _zone, calendars: _store.Nextcloud.Calendars(), defaultCalendar: DefaultCalendar.For(_store.Settings, DefaultCalendar.Nextcloud)));
         if (_store.Google.Connected) tools.AddRange(GoogleCalendarTools.For(_apps.GoogleClient, _store.Google.CanWrite, _zone, calendars: _store.Google.Calendars(), defaultCalendar: DefaultCalendar.For(_store.Settings, DefaultCalendar.Google)));

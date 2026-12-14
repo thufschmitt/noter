@@ -185,6 +185,7 @@ if (Environment.GetEnvironmentVariable("LONGHAND_MCP_URL") is { Length: > 0 } mc
 
 
 await AgentChecks.RunAsync(Check);
+await AgentChecks.ClipboardAsync(Check);
 await RegistryChecks.RunAsync(Check);
 await SymbolChecks.RunAsync(Check);
 await CodexChecks.RunAsync(Check);
