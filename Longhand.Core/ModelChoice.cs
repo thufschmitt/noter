@@ -21,13 +21,26 @@ public static class ModelChoice
         new Option("gpt-6.1-sol", "GPT-6.1 Sol"),
         new Option("gpt-6.1-terra", "GPT-6.1 Terra"),
         new Option("mistral-large-latest", "Mistral Large", ModelProvider.Mistral),
-        new Option("mistral-medium-latest", "Mistral Medium", ModelProvider.Mistral),
+        new Option("mistral-5-flash", "Mistral 5 Flash", ModelProvider.Mistral),
+    };
+
+    /// <summary>
+    /// Models that were offered and went away, with the one that takes over, so what was set to them stays with the same provider (and
+    /// key). Mistral retires Medium on 30 April 2027.
+    /// </summary>
+    static readonly IReadOnlyDictionary<string, string> Replaced = new Dictionary<string, string>
+    {
+        ["mistral-medium-latest"] = "mistral-5-flash",
     };
 
     public static string Default => All[0].Id;
 
-    /// <summary>A saved id that is no longer offered (a Claude model, say) falls back to the default.</summary>
-    public static string Resolve(string? id) => All.Any(o => o.Id == id) ? id! : Default;
+    /// <summary>A saved id that is no longer offered gives the model that replaced it, or else (a Claude model, say) the default.</summary>
+    public static string Resolve(string? id)
+    {
+        if (id is not null && Replaced.TryGetValue(id, out var successor)) id = successor;
+        return All.Any(o => o.Id == id) ? id! : Default;
+    }
 
     public static ModelProvider ProviderOf(string? id) => All.FirstOrDefault(o => o.Id == Resolve(id))?.Provider ?? ModelProvider.ChatGpt;
 

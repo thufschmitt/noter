@@ -37,6 +37,8 @@ static class MistralChecks
     {
         check("Mistral models are offered, and need a Mistral key", ModelChoice.ProviderOf("mistral-large-latest") == ModelProvider.Mistral && ModelChoice.ProviderOf("gpt-6.1-sol") == ModelProvider.ChatGpt
             && ModelChoice.Default == "gpt-6.1-sol");
+        check("what was set to Mistral Medium, no longer offered, goes to Mistral 5 Flash, not to a ChatGPT model", ModelChoice.Resolve("mistral-medium-latest") == "mistral-5-flash"
+            && ModelChoice.ProviderOf("mistral-medium-latest") == ModelProvider.Mistral && !ModelChoice.All.Any(o => o.Id == "mistral-medium-latest"));
         check("a key is tidied, and something that isn't one is refused", MistralService.CleanKey("  " + FakeMistral.Key + "\n") == FakeMistral.Key && MistralService.CleanKey("not a key") is null && MistralService.CleanKey("") is null);
 
         // ----- what a request looks like -----
@@ -64,7 +66,7 @@ static class MistralChecks
             await using var api = new FakeMistral();
             var tool = new Calendar();
             var statuses = new List<string>();
-            var service = new MistralService(FakeMistral.Key, "mistral-medium-latest", new IAgentTool[] { tool }, baseUrl: api.BaseUrl);
+            var service = new MistralService(FakeMistral.Key, "mistral-5-flash", new IAgentTool[] { tool }, baseUrl: api.BaseUrl);
             var result = await service.AskAsync(Png, Array.Empty<Turn>(), _ => { }, default, statuses.Add);
             check("the tool is offered as a function, one call at a time", api.Requests[0].Body.Contains("\"calendar_events\"") && JsonDocument.Parse(api.Requests[0].Body).RootElement.GetProperty("tools")[0].GetProperty("function").GetProperty("name").GetString() == "calendar_events"
                 && !JsonDocument.Parse(api.Requests[0].Body).RootElement.GetProperty("parallel_tool_calls").GetBoolean());
