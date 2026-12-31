@@ -17,15 +17,28 @@ using Windows.UI.Xaml.Shapes;
 namespace Longhand;
 
 /// <summary>
-/// The clipboard: your own ink, circled with the lasso when it takes no part of a layout, is copied (Ctrl+C), cut (Ctrl+X) or
-/// deleted (Delete), in Windows' own ink format, so it pastes into other ink apps too. Ctrl+V pastes ink from the clipboard as new
+/// Your own ink, circled with the lasso when it takes no part of a layout, is moved by dragging inside its frame, and the clipboard:
+/// it is copied (Ctrl+C), cut (Ctrl+X) or deleted (Delete), in Windows' own ink format, so it pastes into other ink apps too. Ctrl+V pastes ink from the clipboard as new
 /// writing (left selected), or the clipboard's text as a typed note, as if typed in the box. The model can copy text too
 /// (<see cref="ClipboardTool"/>).
 /// </summary>
 public sealed partial class MainPage
 {
-    Rectangle? _inkFrame;
+    /// <summary>A drag of the selected strokes: how far they are now from where they were.</summary>
+    sealed class InkDrag
+    {
+        public required Pointer Pointer;
+        public required Point Start;
+        public required List<uint> Ids;
+        public required HitRect Box;
+        public bool Moved;
+        public double Dx, Dy;
+    }
+
+    /// <summary>The dashed frame round the selected strokes, and what takes hold of them: everything inside it (nothing is seen of it).</summary>
+    Rectangle _inkFrame = null!, _inkGrab = null!;
     bool _inkSelected;
+    InkDrag? _inkDrag;
     // Where the ink copied last was, and how many times it has been pasted, so each paste lands beside the one before.
     Rect? _copiedFrom;
     int _pastes;
@@ -39,34 +52,108 @@ public sealed partial class MainPage
         Strokes.SelectWithPolyLine(loop);
         _inkSelected = SelectedInk().Length > 0;
         UpdateInkFrame();
-        if (_inkSelected) ShowToast("Selected: Ctrl+C copies, Ctrl+X cuts, Delete deletes.", 2.5);
+        if (_inkSelected) ShowToast("Selected: drag to move, Ctrl+C copies, Ctrl+X cuts, Delete deletes.", 2.5);
         return _inkSelected;
     }
 
     void ClearInkSelection()
     {
         if (!_inkSelected) return;
+        AbortInkDrag();
         foreach (var s in Strokes.GetStrokes()) s.Selected = false;
         _inkSelected = false;
         UpdateInkFrame();
     }
 
+    void BuildInkFrame()
+    {
+        _inkFrame = new Rectangle { Stroke = _claudeInk, StrokeThickness = 1.5, StrokeDashArray = new DoubleCollection { 6, 5 }, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+        _inkGrab = new Rectangle { Fill = new SolidColorBrush(Windows.UI.Colors.Transparent), Visibility = Visibility.Collapsed, ManipulationMode = ManipulationModes.None };
+        _inkGrab.PointerEntered += (_, e) => Safe(() => UpdateInkEnabled(e.GetCurrentPoint(Sheet)));
+        _inkGrab.PointerExited += (_, _) => Safe(InkBack);
+        _inkGrab.PointerPressed += (_, e) => Safe(() => BeginInkDrag(e));
+        _inkGrab.PointerMoved += (_, e) => Safe(() => MoveInkDrag(e));
+        _inkGrab.PointerReleased += (_, e) => Safe(() => EndInkDrag(e, cancelled: false));
+        _inkGrab.PointerCanceled += (_, e) => Safe(() => { EndInkDrag(e, cancelled: true); InkBack(); });
+        _inkGrab.PointerCaptureLost += (_, e) => Safe(() => { EndInkDrag(e, cancelled: true); InkBack(); });
+    }
+
     void UpdateInkFrame()
     {
-        if (_inkFrame is null)
-        {
-            _inkFrame = new Rectangle { Stroke = _claudeInk, StrokeThickness = 1.5, StrokeDashArray = new DoubleCollection { 6, 5 }, IsHitTestVisible = false };
-            EditLayer.Children.Add(_inkFrame);
-        }
         var selected = SelectedInk();
         _inkSelected = selected.Length > 0;
-        _inkFrame.Visibility = _inkSelected ? Visibility.Visible : Visibility.Collapsed;
-        if (!_inkSelected) return;
+        _inkFrame.Visibility = _inkGrab.Visibility = _inkSelected ? Visibility.Visible : Visibility.Collapsed;
+        if (!_inkSelected)
+        {
+            InkBack(); // the pointer may have been over the frame, with writing switched off
+            return;
+        }
         var box = Box(selected);
-        Canvas.SetLeft(_inkFrame, box.X - 8);
-        Canvas.SetTop(_inkFrame, box.Y - 8);
-        _inkFrame.Width = box.Width + 16;
-        _inkFrame.Height = box.Height + 16;
+        PlaceAt(_inkFrame, box.X - 8, box.Y - 8, box.Width + 16, box.Height + 16);
+        PlaceAt(_inkGrab, box.X - 8, box.Y - 8, box.Width + 16, box.Height + 16);
+    }
+
+    // ---------- dragging the selected ink ----------
+
+    void BeginInkDrag(PointerRoutedEventArgs e)
+    {
+        // Only a plain press grabs, as for the parts of a layout.
+        var props = e.GetCurrentPoint(Sheet).Properties;
+        if (!props.IsLeftButtonPressed || props.IsRightButtonPressed || props.IsBarrelButtonPressed || props.IsEraser || _erasing)
+        {
+            ClearInkSelection(); // which gives this place back to the lasso and the eraser
+            return;
+        }
+        if (_drag is not null || _inkDrag is not null) return;
+        var selected = SelectedInk();
+        if (selected.Length == 0) return;
+        var box = Box(selected);
+        _inkGrab.CapturePointer(e.Pointer);
+        _inkDrag = new InkDrag
+        {
+            Pointer = e.Pointer,
+            Start = e.GetCurrentPoint(Sheet).Position,
+            Ids = selected.Select(s => s.Id).ToList(),
+            Box = new HitRect(box.Left, box.Top, box.Right, box.Bottom),
+        };
+        e.Handled = true;
+    }
+
+    /// <summary>The strokes follow the pointer; the page hears how far they went once they are let go.</summary>
+    void MoveInkDrag(PointerRoutedEventArgs e)
+    {
+        if (_inkDrag is not { } d || e.Pointer.PointerId != d.Pointer.PointerId) return;
+        e.Handled = true;
+        var p = e.GetCurrentPoint(Sheet).Position;
+        double x = p.X - d.Start.X, y = p.Y - d.Start.Y;
+        d.Moved |= double.Hypot(x, y) > 4;
+        if (!d.Moved) return;
+        var (dx, dy) = LayoutHit.KeepOnSheet(d.Box, x, y, _sheetWidth);
+        MoveInk(d.Ids, dx - d.Dx, dy - d.Dy);
+        (d.Dx, d.Dy) = (dx, dy);
+    }
+
+    void EndInkDrag(PointerRoutedEventArgs e, bool cancelled)
+    {
+        if (_inkDrag is not { } d || e.Pointer.PointerId != d.Pointer.PointerId) return;
+        e.Handled = true;
+        if (cancelled)
+        {
+            AbortInkDrag();
+            return;
+        }
+        _inkDrag = null; // before the capture goes, which would cancel it
+        _inkGrab.ReleasePointerCapture(d.Pointer);
+        _session.StrokesMoved(d.Ids, d.Dx, d.Dy);
+    }
+
+    /// <summary>Puts the strokes back where the drag took them from.</summary>
+    void AbortInkDrag()
+    {
+        if (_inkDrag is not { } d) return;
+        _inkDrag = null;
+        _inkGrab.ReleasePointerCapture(d.Pointer);
+        if (d.Dx != 0 || d.Dy != 0) MoveInk(d.Ids, -d.Dx, -d.Dy);
     }
 
     static Rect Box(IEnumerable<InkStroke> strokes)
@@ -95,6 +182,7 @@ public sealed partial class MainPage
 
     void DeleteInk()
     {
+        AbortInkDrag();
         var selected = SelectedInk();
         if (selected.Length == 0) return;
         var ids = selected.Select(s => s.Id).ToList();

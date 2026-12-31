@@ -91,6 +91,9 @@ static class NativeChecks
             && Layout.ResolveColor("#abc", false) is (0xAA, 0xBB, 0xCC) && Layout.ResolveColor("mauve", false) is null && Layout.ResolveColor(null, false) is null && Layout.ResolveColor("", true) is null);
 
         // ----- dropping on a layout: the arithmetic -----
+        var inked = new HitRect(50, 100, 150, 140);
+        check("a dragged selection stops at the sheet's sides and top, not below", LayoutHit.KeepOnSheet(inked, 30, 5000, 800) == (30, 5000) && LayoutHit.KeepOnSheet(inked, -90, -300, 800) == (-50, -100) && LayoutHit.KeepOnSheet(inked, 900, 0, 800) == (650, 0));
+        check("one already past the edge isn't pulled back", LayoutHit.KeepOnSheet(new HitRect(700, 0, 900, 40), 0, 0, 800) == (0, 0) && LayoutHit.KeepOnSheet(new HitRect(700, 0, 900, 40), 20, 10, 800) == (0, 10));
         check("times snap to a quarter of an hour", LayoutHit.Snap(7) == 0 && LayoutHit.Snap(8) == 15 && LayoutHit.Snap(547) == 540 && LayoutHit.Snap(548) == 555 && LayoutHit.Snap(-4) == 0 && LayoutHit.Snap(7.5) == 15 && LayoutHit.Snap(37.5) == 45);
         check("a height on the grid is a time", Near(LayoutHit.MinutesAt(164, 100, 480), 480 + 60) && Near(LayoutHit.MinutesAt(100, 100, 480), 480) && Near(LayoutHit.MinutesAt(132, 100, 480), 510));
         check("it starts at nine when its top edge is an hour down a grid that starts at eight", LayoutHit.StartFor(164, 100, 480, 60) == 540 && LayoutHit.StartFor(-500, 100, 480, 60) == 0 && LayoutHit.StartFor(5000, 100, 480, 30) == 1410 && LayoutHit.StartFor(5000, 100, 480, 0) == 1425);

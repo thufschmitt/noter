@@ -374,6 +374,25 @@ for (const q of inkLoop.slice(1)) { await barrel('mouseMoved', ...q); await slee
 await barrel('mouseReleased', ...inkLoop[inkLoop.length - 1]);
 check('the lasso around your own writing selects it', await until(`inkSel && inkSel.size === 2`));
 await shot('10-ink-selected');
+// Dragging inside the frame moves the strokes; undo brings them back, Escape during a drag too, and a drag stops at the edge.
+const inkSpot = () => evaluate(`(() => { const b = inkBox(strokes.keys()); return [b.left, b.top].map(v => Math.round(v)).join(','); })()`);
+const spotBefore = await inkSpot();
+const moveOf = (dx, dy) => spotBefore.split(',').map((v, i) => +v + [dx, dy][i]).join(',');
+await stroke([[ix + 170, 210], [ix + 200, 240], [ix + 230, 270]]);
+check('dragging inside the frame moves the selected ink, and writes nothing', await inkSpot() === moveOf(60, 60) && await evaluate(`strokes.size === 2 && inkSel.size === 2`));
+await shot('10a-ink-moved');
+await evaluate(`send({ t: 'undo' })`);
+check('undo puts moved ink back, still selected', await until(`Math.round(inkBox(strokes.keys()).left) === ${spotBefore.split(',')[0]}`) && await inkSpot() === spotBefore && await evaluate(`inkSel.size === 2`));
+await mouse('mousePressed', ix + 170, 210); await mouse('mouseMoved', ix + 210, 250);
+const midDrag = await inkSpot();
+await key('Escape', 'Escape', 27);
+await mouse('mouseReleased', ix + 210, 250);
+check('Escape during a drag puts the ink back and lets go', midDrag === moveOf(40, 40) && await inkSpot() === spotBefore && await evaluate(`!inkSel && strokes.size === 2`));
+await evaluate(`selectInk([...strokes.keys()])`);
+await stroke([[ix + 170, 210], [ix + 100, 210], [ix - 200, 210]]);
+check('ink dragged past the edge of the sheet stops at it', (await inkSpot()).split(',')[0] === '0');
+await evaluate(`send({ t: 'undo' })`);
+await until(`Math.round(inkBox(strokes.keys()).left) === ${spotBefore.split(',')[0]}`);
 const inkCopied = await evaluate(`(() => { const dt = new DataTransfer(); document.dispatchEvent(new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true })); return dt.getData('text/plain'); })()`);
 check('copying puts the ink on the clipboard', inkCopied.startsWith('longhand-ink:') && JSON.parse(inkCopied.slice(13)).strokes.length === 2);
 await key('Delete', 'Delete', 46);

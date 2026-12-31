@@ -141,6 +141,10 @@ try
         await b.SendAsync(new { t = "erase", ids = new[] { 2 } });
         await b.SendAsync(new { t = "undo" });
         Check("undoing an erase sends the stroke back", await b.UntilAsync(l => l.Any(m => m.GetProperty("t").GetString() == "add" && m.GetProperty("strokes")[0].GetProperty("id").GetInt32() == 2)));
+        await b.SendAsync(new { t = "moveInk", ids = new[] { 2, 77 }, dx = 30.5, dy = -12.0 });
+        await b.SendAsync(new { t = "moveInk", ids = new[] { 2 }, dx = 1e300, dy = 0.0 });
+        await b.SendAsync(new { t = "undo" });
+        Check("undoing a move sends the strokes back the way they came, and a move too far isn't one", await b.UntilAsync(l => l.Any(m => m.GetProperty("t").GetString() == "move" && m.GetProperty("dx").GetDouble() == -30.5 && m.GetProperty("dy").GetDouble() == 12 && m.GetProperty("ids").EnumerateArray().Select(e => e.GetInt32()).SequenceEqual(new[] { 2 }))));
         await b.SendAsync(new { t = "stroke", stroke = new { id = 1, pts = new[] { new[] { 1.0, 1.0 } } } });
         await b.SendAsync(new { t = "stroke", stroke = new { id = 9, pts = new[] { new[] { double.MaxValue, 1.0 }, new[] { 1.0, 1.0 } } } });
         await b.SendAsync(new { t = "stroke", stroke = new { id = 10, pts = Array.Empty<double[]>() } });

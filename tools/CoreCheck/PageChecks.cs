@@ -56,6 +56,16 @@ sealed class FakeView : IPageView
         for (int i = 0; i < Ink.Count; i++)
             if (!keep.Contains(Ink[i].Id) && Ink[i].Top >= anchor) Ink[i] = Ink[i] with { Top = Ink[i].Top + delta, Bottom = Ink[i].Bottom + delta };
     }
+    public Dictionary<uint, double> MovedRight { get; } = new();
+    public void MoveStrokes(IReadOnlyCollection<uint> ids, double dx, double dy)
+    {
+        for (int i = 0; i < Ink.Count; i++)
+        {
+            if (!ids.Contains(Ink[i].Id)) continue;
+            Ink[i] = Ink[i] with { Top = Ink[i].Top + dy, Bottom = Ink[i].Bottom + dy };
+            MovedRight[Ink[i].Id] = MovedRight.GetValueOrDefault(Ink[i].Id) + dx;
+        }
+    }
     public bool DeleteStroke(uint id) => Ink.RemoveAll(s => s.Id == id) > 0;
     public void RestoreStrokes(object token) => Ink.AddRange((List<StrokeSpan>)token);
     public void ClearStrokes() => Ink.Clear();
@@ -218,6 +228,13 @@ static class PageChecks
         check("erasing is noticed", !view.Ink.Any(s => s.Id == first));
         session.Undo();
         check("undoing an erase puts the stroke back", view.Ink.Any(s => s.Id == first));
+        var placed = view.Ink.First(s => s.Id == first);
+        view.MoveStrokes(new[] { first }, 40, 25);
+        session.StrokesMoved(new[] { first }, 40, 25);
+        check("moving a stroke isn't writing: nothing waits to be asked", session.PendingCount == 0 && !view.State.CanAsk);
+        session.StrokesMoved(new[] { first }, 0, 0);
+        session.Undo();
+        check("undoing a move puts the stroke back where it was (a move of nothing is no step)", view.Ink.First(s => s.Id == first) == placed && view.MovedRight[first] == 0);
 
         // ----- a failing request -----
         var stroke = view.Draw(1200, 1240);

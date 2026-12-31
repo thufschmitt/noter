@@ -25,9 +25,13 @@ public sealed class WebStroke
     [JsonIgnore] public double Top => Pts.Min(p => p[1]) - Half;
     [JsonIgnore] public double Bottom => Pts.Max(p => p[1]) + Half;
 
-    public void MoveDown(double dy)
+    public void Move(double dx, double dy)
     {
-        foreach (var p in Pts) p[1] += dy;
+        foreach (var p in Pts)
+        {
+            p[0] += dx;
+            p[1] += dy;
+        }
     }
 
     /// <summary>False for anything a browser shouldn't send: no points, too many, numbers that aren't finite, or a pen there isn't.</summary>

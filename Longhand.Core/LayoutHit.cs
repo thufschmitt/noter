@@ -87,6 +87,13 @@ public static class LayoutHit
     public static bool IsTap(IReadOnlyList<(double X, double Y)> points, double size = 5) =>
         points.Count > 0 && points.All(p => double.Hypot(p.X - points[0].X, p.Y - points[0].Y) < size);
 
+    /// <summary>
+    /// How far a selection dragged by (<paramref name="dx"/>, <paramref name="dy"/>) goes: it stops at the sheet's sides and top (the sheet
+    /// grows downwards). One already past an edge isn't pulled back in, only kept from going further.
+    /// </summary>
+    public static (double Dx, double Dy) KeepOnSheet(HitRect box, double dx, double dy, double sheetWidth) =>
+        (Math.Max(Math.Min(0, -box.Left), Math.Min(Math.Max(0, sheetWidth - box.Right), dx)), Math.Max(Math.Min(0, -box.Top), dy));
+
     // ----- where a timeline puts things -----
 
     /// <summary>The line (in pixels from the top of the grid) at a time.</summary>

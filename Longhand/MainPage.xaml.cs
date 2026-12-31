@@ -1124,28 +1124,31 @@ public sealed partial class MainPage : Page, IPageView
 
     void IPageView.ShiftStrokes(double anchor, double delta, IReadOnlySet<uint> keep)
     {
-        bool any = false;
-        foreach (var s in Strokes.GetStrokes())
-        {
-            bool move = !keep.Contains(s.Id) && s.BoundingRect.Y >= anchor;
-            s.Selected = move;
-            any |= move;
-        }
-        if (!any) return;
-        Strokes.MoveSelected(new Point(0, delta));
-        foreach (var s in Strokes.GetStrokes()) s.Selected = false;
+        OnStrokes(s => !keep.Contains(s.Id) && s.BoundingRect.Y >= anchor, () => Strokes.MoveSelected(new Point(0, delta)));
     }
 
-    bool IPageView.DeleteStroke(uint id)
+    void IPageView.MoveStrokes(IReadOnlyCollection<uint> ids, double dx, double dy) => MoveInk(ids, dx, dy);
+
+    bool IPageView.DeleteStroke(uint id) => OnStrokes(s => s.Id == id, () => Strokes.DeleteSelected());
+
+    void MoveInk(IReadOnlyCollection<uint> ids, double dx, double dy) =>
+        OnStrokes(s => ids.Contains(s.Id), () => Strokes.MoveSelected(new Point(dx, dy)));
+
+    /// <summary>
+    /// Windows moves and deletes ink by selecting it: this selects the strokes that <paramref name="which"/> picks for as long as
+    /// <paramref name="work"/> takes, then gives the user's own selection back. False when it picks none.
+    /// </summary>
+    bool OnStrokes(Func<InkStroke, bool> which, Action work)
     {
-        bool found = false;
-        foreach (var s in Strokes.GetStrokes())
-        {
-            s.Selected = s.Id == id;
-            found |= s.Selected;
-        }
-        if (found) Strokes.DeleteSelected();
-        return found;
+        var all = Strokes.GetStrokes();
+        var picked = all.Where(which).Select(s => s.Id).ToHashSet();
+        if (picked.Count == 0) return false;
+        var selected = all.Where(s => s.Selected).Select(s => s.Id).ToHashSet();
+        foreach (var s in all) s.Selected = picked.Contains(s.Id);
+        work();
+        foreach (var s in Strokes.GetStrokes()) s.Selected = selected.Contains(s.Id);
+        if (_inkSelected) UpdateInkFrame();
+        return true;
     }
 
     IReadOnlyList<(double X, double Y)>? IPageView.StrokePoints(uint id) =>
@@ -1234,8 +1237,9 @@ public sealed partial class MainPage : Page, IPageView
 
     void IPageView.PageShown()
     {
+        _inkDrag = null; // what it was dragging went with the page before
         _inkSelected = false;
-        if (_inkFrame is not null) _inkFrame.Visibility = Visibility.Collapsed;
+        UpdateInkFrame();
         ApplyTheme(recolorInk: true); // loaded strokes take the current theme's value of their colour
         LayoutSheet();
         Scroller.ChangeView(null, 0, null);

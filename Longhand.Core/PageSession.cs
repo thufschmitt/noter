@@ -20,6 +20,8 @@ public sealed class PageSession
     abstract record UndoStep;
     sealed record AddedStroke(uint StrokeId) : UndoStep;
     sealed record ErasedStrokes(object Token) : UndoStep;
+    /// <summary>Strokes the user dragged somewhere else, and how far.</summary>
+    sealed record MovedStrokes(IReadOnlyList<uint> StrokeIds, double Dx, double Dy) : UndoStep;
     /// <summary>Marks of the user's that the model erased, as one step.</summary>
     sealed record ErasedByModel(IReadOnlyList<object> Tokens) : UndoStep;
     /// <summary>A drawing as it was before the user edited it, or before the model replaced it.</summary>
@@ -172,6 +174,16 @@ public sealed class PageSession
         ScheduleSave();
     }
 
+    /// <summary>The user dragged strokes this far (the view has moved them already). What waits to be answered stays the same: moving isn't writing.</summary>
+    public void StrokesMoved(IEnumerable<uint> ids, double dx, double dy)
+    {
+        var list = ids.ToList();
+        if (list.Count == 0 || (dx == 0 && dy == 0)) return;
+        _undo.Push(new MovedStrokes(list, dx, dy));
+        _view.ContentChanged();
+        ScheduleSave();
+    }
+
     /// <summary>
     /// Whether a stroke is the star that asks Claude: a five-point star drawn in one go (<see cref="StarGesture"/>), standing
     /// apart from other ink (a star touching it belongs to it), with something written (or a drawing edited) that waits to be
@@ -211,6 +223,10 @@ public sealed class PageSession
                 break;
             case ErasedStrokes erased:
                 _view.RestoreStrokes(erased.Token);
+                break;
+            case MovedStrokes moved:
+                _view.MoveStrokes(moved.StrokeIds, -moved.Dx, -moved.Dy);
+                _view.ContentChanged();
                 break;
             case ErasedByModel byModel:
                 foreach (var token in byModel.Tokens) _view.RestoreStrokes(token);

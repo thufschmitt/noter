@@ -15,6 +15,8 @@ public interface IPageView
     IReadOnlyList<StrokeSpan> Strokes();
     /// <summary>Moves every stroke whose top is at or below <paramref name="anchor"/> by <paramref name="delta"/>, except the ones in <paramref name="keep"/>.</summary>
     void ShiftStrokes(double anchor, double delta, IReadOnlySet<uint> keep);
+    /// <summary>Moves these strokes, those that are still there, by this much.</summary>
+    void MoveStrokes(IReadOnlyCollection<uint> ids, double dx, double dy);
     /// <returns>False when there is no such stroke any more.</returns>
     bool DeleteStroke(uint id);
     /// <summary>The points a stroke was drawn through, in page coordinates and drawing order; null when there is no such stroke.</summary>

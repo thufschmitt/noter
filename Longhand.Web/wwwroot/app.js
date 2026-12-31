@@ -196,6 +196,7 @@ inkCanvas.addEventListener('pointerdown', e => {
     // A finger scrolls; on the handles of a selected part it edits instead; a tap on a part selects it.
     const grab = selection && grabAt(p);
     if (grab) { startEdit(e, grab, p); return; }
+    if (inkAt(p)) { startInkMove(e, p); return; }
     active = { id: e.pointerId, mode: 'pan', lastY: e.clientY, p, t0: performance.now(), travelled: 0 };
     inkCanvas.setPointerCapture(e.pointerId);
     return;
@@ -213,6 +214,7 @@ inkCanvas.addEventListener('pointerdown', e => {
   if (!wipe) {
     const grab = selection && grabAt(p);
     if (grab) { startEdit(e, grab, p); e.preventDefault(); return; }
+    if (inkAt(p)) { startInkMove(e, p); e.preventDefault(); return; }
     if (selection) clearSelection(); // writing elsewhere puts the selection away
     clearInk();
   }
@@ -229,6 +231,7 @@ inkCanvas.addEventListener('pointerdown', e => {
 });
 
 inkCanvas.addEventListener('pointermove', e => {
+  if (!active) inkCanvas.style.cursor = !erasing && inkAt(pagePoint(e)) ? 'move' : '';
   if (!active || active.id !== e.pointerId) return;
   if (active.mode === 'pan') {
     scroller.scrollTop -= e.clientY - active.lastY;
@@ -237,6 +240,7 @@ inkCanvas.addEventListener('pointermove', e => {
     return;
   }
   if (active.mode === 'edit') { moveEdit(active, pagePoint(e)); return; }
+  if (active.mode === 'moveInk') { moveInk(active, pagePoint(e)); return; }
   for (const ev of (e.getCoalescedEvents ? e.getCoalescedEvents() : [e])) {
     const p = pagePoint(ev);
     if (active.mode === 'erase') {
@@ -271,6 +275,8 @@ function finishPointer(e) {
   active = null;
   if (done.mode === 'edit') {
     finishEdit(done, pagePoint(e));
+  } else if (done.mode === 'moveInk') {
+    finishInkMove(done);
   } else if (done.mode === 'lasso') {
     lassoSelect(done.pts);
     redraw();
@@ -296,6 +302,7 @@ inkCanvas.addEventListener('pointerup', finishPointer);
 // A second finger coming down to pinch takes the first one away from the page: what it had started is dropped, not finished.
 inkCanvas.addEventListener('pointercancel', e => {
   if (!active || active.id !== e.pointerId) return;
+  if (active.mode === 'moveInk') { cancelInkMove(); return; }
   if (active.mode === 'pan' || active.mode === 'draw') {
     active = null;
     redraw();
@@ -478,7 +485,7 @@ function lassoSelect(poly) {
   selectInk(ids);
 }
 
-// ----- your own ink: selected with the lasso, then copied, cut, deleted, or pasted (here or on another page) -----
+// ----- your own ink: selected with the lasso, then dragged, copied, cut, deleted, or pasted (here or on another page) -----
 
 // On the clipboard, ink is text that starts with this, then the strokes as JSON (where they were, so a paste can land near).
 const INK_MARK = 'longhand-ink:';
@@ -486,10 +493,10 @@ let inkSel = null;   // the ids of the selected strokes
 
 function selectInk(ids) {
   inkSel = ids.length > 0 ? new Set(ids) : null;
-  if (inkSel) toast(`${ids.length} stroke${ids.length === 1 ? '' : 's'} selected: Ctrl+C copies, Ctrl+X cuts, Delete deletes.`, 2.5);
+  if (inkSel) toast(`${ids.length} stroke${ids.length === 1 ? '' : 's'} selected: drag to move, Ctrl+C copies, Ctrl+X cuts, Delete deletes.`, 2.5);
   redraw();
 }
-function clearInk() { if (inkSel) { inkSel = null; redraw(); } }
+function clearInk() { cancelInkMove(); if (inkSel) { inkSel = null; redraw(); } }
 function inkBox(ids) {
   const box = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
   for (const id of ids) {
@@ -501,16 +508,63 @@ function inkBox(ids) {
   }
   return box;
 }
+// The frame round the selected strokes, a little outside them; dragging inside it moves them.
+function inkFrame() {
+  if (!inkSel) return null;
+  const b = inkBox(inkSel);
+  return { left: b.left - 8, top: b.top - 8, right: b.right + 8, bottom: b.bottom + 8 };
+}
+function inkAt(p) {
+  const f = inkFrame();
+  return !!f && p[0] >= f.left && p[0] <= f.right && p[1] >= f.top && p[1] <= f.bottom;
+}
+function shiftInk(ids, dx, dy) {
+  for (const id of ids) {
+    const s = strokes.get(id);
+    if (!s) continue;
+    for (const q of s.pts) { q[0] += dx; q[1] += dy; }
+    s.box = null;
+  }
+}
+// The strokes follow the pointer; the server hears how far they went once they are let go (dx, dy is how far they are now).
+function startInkMove(e, p) {
+  inkCanvas.setPointerCapture(e.pointerId);
+  active = { id: e.pointerId, mode: 'moveInk', ids: [...inkSel], box: inkBox(inkSel), start: p, moved: false, dx: 0, dy: 0 };
+}
+function moveInk(a, p) {
+  let dx = p[0] - a.start[0], dy = p[1] - a.start[1];
+  a.moved ||= Math.hypot(dx, dy) > 4;
+  if (!a.moved) return;
+  // Kept on the sheet, the same as LayoutHit.KeepOnSheet.
+  dx = Math.max(Math.min(0, -a.box.left), Math.min(Math.max(0, sheetWidth - a.box.right), dx));
+  dy = Math.max(Math.min(0, -a.box.top), dy);
+  shiftInk(a.ids, dx - a.dx, dy - a.dy);
+  a.dx = dx; a.dy = dy;
+  redraw();
+}
+function finishInkMove(a) {
+  if (a.dx === 0 && a.dy === 0) return;
+  send({ t: 'moveInk', ids: a.ids, dx: a.dx, dy: a.dy });
+  updateHeight();
+  redraw();
+}
+function cancelInkMove() {
+  if (active?.mode !== 'moveInk') return;
+  const a = active;
+  active = null;
+  shiftInk(a.ids, -a.dx, -a.dy);
+  redraw();
+}
 function paintInkSelection() {
   if (!inkSel) return;
   for (const id of inkSel) if (!strokes.has(id)) inkSel.delete(id);
   if (inkSel.size === 0) { inkSel = null; return; }
-  const b = inkBox(inkSel);
+  const f = inkFrame();
   inkCtx.save();
   inkCtx.setLineDash([6, 5]);
   inkCtx.lineWidth = 1.5;
   inkCtx.strokeStyle = claudeColor();
-  inkCtx.strokeRect(b.left - 8, b.top - 8, b.right - b.left + 16, b.bottom - b.top + 16);
+  inkCtx.strokeRect(f.left, f.top, f.right - f.left, f.bottom - f.top);
   inkCtx.restore();
 }
 function inkText(ids) {
@@ -519,6 +573,7 @@ function inkText(ids) {
 }
 function deleteInk() {
   if (!inkSel) return;
+  cancelInkMove();
   const ids = [...inkSel];
   for (const id of ids) strokes.delete(id);
   inkSel = null;
@@ -811,6 +866,7 @@ async function blockAspect(d, width) {
 const handlers = {
   clear() {
     clearSelection();
+    cancelInkMove();
     strokes.clear();
     for (const n of notes.values()) removeNote(n);
     notes.clear();
@@ -948,12 +1004,7 @@ const handlers = {
     redraw();
   },
   move(m) {
-    for (const id of m.ids) {
-      const s = strokes.get(id);
-      if (!s) continue;
-      for (const p of s.pts) p[1] += m.dy;
-      s.box = null;
-    }
+    shiftInk(m.ids, m.dx, m.dy);
     updateHeight();
     redraw();
   },

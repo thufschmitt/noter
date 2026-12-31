@@ -187,6 +187,14 @@ public sealed class WebConnection : IPageView, IPageData, IDayData
     static string? Str(JsonElement m, string name) => m.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
     static double? Num(JsonElement m, string name) => m.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
 
+    /// <summary>The strokes a message is about (its "ids").</summary>
+    static HashSet<uint> StrokeIds(JsonElement m) => m.TryGetProperty("ids", out var ids) && ids.ValueKind == JsonValueKind.Array
+        ? ids.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Number && e.TryGetUInt32(out _)).Select(e => e.GetUInt32()).ToHashSet()
+        : new HashSet<uint>();
+
+    /// <summary>Further than any page is long: a drag that says more isn't one.</summary>
+    const double MaxInkMove = 1_000_000;
+
     bool SetWidth(JsonElement m)
     {
         if (Num(m, "width") is not { } w || !double.IsFinite(w)) return false;
@@ -223,12 +231,20 @@ public sealed class WebConnection : IPageView, IPageData, IDayData
                 _session.StrokesCollected(new[] { stroke.Id });
                 break;
             case "erase":
-                if (!_started || !m.TryGetProperty("ids", out var idList) || idList.ValueKind != JsonValueKind.Array) break;
-                var wanted = idList.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Number && e.TryGetUInt32(out _)).Select(e => e.GetUInt32()).ToHashSet();
+                if (!_started) break;
+                var wanted = StrokeIds(m);
                 var gone = _ink.Where(s => wanted.Contains(s.Id)).ToList();
                 if (gone.Count == 0) break;
                 _ink.RemoveAll(s => wanted.Contains(s.Id));
                 _session.StrokesErased(gone.Select(s => s.Id).ToList(), gone);
+                break;
+            case "moveInk":
+                // Selected strokes were dragged: { ids, dx, dy }. The browser shows them there already.
+                if (!_started || Num(m, "dx") is not { } dx || Num(m, "dy") is not { } dy || !(Math.Abs(dx) <= MaxInkMove && Math.Abs(dy) <= MaxInkMove)) break;
+                var dragged = StrokeIds(m);
+                var moved = _ink.Where(s => dragged.Contains(s.Id)).ToList();
+                foreach (var s in moved) s.Move(dx, dy);
+                _session.StrokesMoved(moved.Select(s => s.Id), dx, dy);
                 break;
             case "undo":
                 _session.Undo();
@@ -311,8 +327,16 @@ public sealed class WebConnection : IPageView, IPageData, IDayData
     {
         var moved = _ink.Where(s => !keep.Contains(s.Id) && s.Top >= anchor).ToList();
         if (moved.Count == 0) return;
-        foreach (var s in moved) s.MoveDown(delta);
-        Send("move", ("ids", moved.Select(s => s.Id)), ("dy", delta));
+        foreach (var s in moved) s.Move(0, delta);
+        Send("move", ("ids", moved.Select(s => s.Id)), ("dx", 0), ("dy", delta));
+    }
+
+    public void MoveStrokes(IReadOnlyCollection<uint> ids, double dx, double dy)
+    {
+        var moved = _ink.Where(s => ids.Contains(s.Id)).ToList();
+        if (moved.Count == 0) return;
+        foreach (var s in moved) s.Move(dx, dy);
+        Send("move", ("ids", moved.Select(s => s.Id)), ("dx", dx), ("dy", dy));
     }
 
     public bool DeleteStroke(uint id)

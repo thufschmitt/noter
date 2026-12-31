@@ -106,6 +106,7 @@ public sealed partial class MainPage
         {
             var failed = _drag;
             _drag = null;
+            _inkDrag = null;
             try
             {
                 failed?.Source.ReleasePointerCapture(failed.Pointer);
@@ -164,6 +165,7 @@ public sealed partial class MainPage
     /// </summary>
     bool OnGrab(Point p)
     {
+        if (OverElement(_inkGrab, p, 0)) return !_erasing;
         if (_frame.Visibility != Visibility.Visible) return false;
         if (OverElement(_knobRotate, p, 4) || OverElement(_knobDelete, p, 4) || OverElement(_knobResize, p, 4) || OverElement(_knobMove, p, 4)) return true;
         double x = Canvas.GetLeft(_frame), y = Canvas.GetTop(_frame);
@@ -178,7 +180,7 @@ public sealed partial class MainPage
     void UpdateInkEnabled(PointerPoint point)
     {
         var props = point.Properties;
-        bool grabs = !(props.IsBarrelButtonPressed || props.IsRightButtonPressed || props.IsEraser);
+        bool grabs = !(props.IsBarrelButtonPressed || props.IsRightButtonPressed || props.IsEraser || props.IsInverted);
         Ink.InkPresenter.IsInputEnabled = _drag is not null || !(grabs && OnGrab(point.Position));
     }
 
@@ -192,7 +194,7 @@ public sealed partial class MainPage
     /// <summary>The pointer left, or was lost: writing is back on (a neighbouring knob that it entered switches it off again). Its last position can't be trusted, as a pen going out of range leaves it over the frame.</summary>
     void InkBack()
     {
-        if (_drag is null) Ink.InkPresenter.IsInputEnabled = true;
+        if (_drag is null && _inkDrag is null) Ink.InkPresenter.IsInputEnabled = true;
     }
 
     void Wire(UIElement element, DragKind kind)
@@ -209,7 +211,7 @@ public sealed partial class MainPage
     /// <summary>The pointer moves anywhere on the page: the switch follows where it is, so it can never be left off.</summary>
     void Sheet_PointerMoved(object sender, PointerRoutedEventArgs e) => Safe(() =>
     {
-        if (_selected is null || _drag is not null) return;
+        if ((_selected is null && !_inkSelected) || _drag is not null || _inkDrag is not null) return;
         UpdateInkEnabled(e.GetCurrentPoint(Sheet));
     });
 
@@ -243,7 +245,8 @@ public sealed partial class MainPage
         _knobDelete = Knob("\u00D7", "Delete", DragKind.Delete);
         _knobResize = Knob("\u2195", "Change the end", DragKind.Resize);
         _knobMove = Knob("\u2725", "Move", DragKind.Move);
-        foreach (var e in new UIElement[] { _lasso, _dropMark, _dropLabel, _frame, _edge, _knobRotate, _knobDelete, _knobResize, _knobMove }) EditLayer.Children.Add(e);
+        BuildInkFrame();
+        foreach (var e in new UIElement[] { _inkFrame, _inkGrab, _lasso, _dropMark, _dropLabel, _frame, _edge, _knobRotate, _knobDelete, _knobResize, _knobMove }) EditLayer.Children.Add(e);
         _overlayCount = EditLayer.Children.Count;
     }
 
