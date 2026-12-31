@@ -445,12 +445,12 @@ public sealed partial class MainPage
 
     // ---------- the lasso ----------
 
-    // The ink presenter reports unprocessed input in the window's coordinates; the page's are the sheet's.
-    Point ToSheet(Point windowPoint) => Sheet.TransformToVisual(Window.Current.Content).Inverse.TransformPoint(windowPoint);
+    // The ink presenter reports unprocessed input in the ink canvas's own coordinates, scrolled and zoomed with it. The canvas fills the
+    // sheet, so they are the page's already, and the strokes'.
 
     void OnLassoPressed(InkUnprocessedInput sender, PointerEventArgs args) => Safe(() =>
     {
-        var p = ToSheet(args.CurrentPoint.Position);
+        var p = args.CurrentPoint.Position;
         _lassoPoints = new List<Point> { p };
         _lasso.Points.Clear();
         _lasso.Points.Add(p);
@@ -460,7 +460,7 @@ public sealed partial class MainPage
     void OnLassoMoved(InkUnprocessedInput sender, PointerEventArgs args) => Safe(() =>
     {
         if (_lassoPoints is null) return;
-        var p = ToSheet(args.CurrentPoint.Position);
+        var p = args.CurrentPoint.Position;
         _lassoPoints.Add(p);
         _lasso.Points.Add(p);
     });

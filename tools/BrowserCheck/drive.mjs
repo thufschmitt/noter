@@ -388,6 +388,16 @@ const midDrag = await inkSpot();
 await key('Escape', 'Escape', 27);
 await mouse('mouseReleased', ix + 210, 250);
 check('Escape during a drag puts the ink back and lets go', midDrag === moveOf(40, 40) && await inkSpot() === spotBefore && await evaluate(`!inkSel && strokes.size === 2`));
+// The same with the page scrolled: the loop and the drag are where the pointer is.
+await evaluate(`scroller.scrollTop = 60`);
+await barrel('mousePressed', inkLoop[0][0], inkLoop[0][1] - 60);
+for (const q of inkLoop.slice(1)) { await barrel('mouseMoved', q[0], q[1] - 60); await sleep(16); }
+await barrel('mouseReleased', inkLoop[4][0], inkLoop[4][1] - 60);
+check('the lasso takes what it circles on a scrolled page', await evaluate(`scroller.scrollTop === 60 && !!inkSel && inkSel.size === 2`));
+await stroke([[ix + 170, 150], [ix + 200, 170], [ix + 210, 180]]);
+check('and dragging moves it with the pointer there too', await inkSpot() === moveOf(40, 30));
+await evaluate(`send({ t: 'undo' }); scroller.scrollTop = 0`);
+await until(`Math.round(inkBox(strokes.keys()).left) === ${spotBefore.split(',')[0]}`);
 await evaluate(`selectInk([...strokes.keys()])`);
 await stroke([[ix + 170, 210], [ix + 100, 210], [ix - 200, 210]]);
 check('ink dragged past the edge of the sheet stops at it', (await inkSpot()).split(',')[0] === '0');

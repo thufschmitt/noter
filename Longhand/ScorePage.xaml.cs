@@ -53,8 +53,9 @@ public sealed partial class ScorePage : Page
         presenter.InputDeviceTypes = CoreInputDeviceTypes.Pen | CoreInputDeviceTypes.Mouse;
         presenter.StrokeInput.StrokeStarted += (_, _) => _readTimer.Stop();
         presenter.StrokesCollected += (_, _) => { _readTimer.Stop(); _readTimer.Start(); };
-        presenter.UnprocessedInput.PointerPressed += (_, args) => _eraserPath = new List<Point> { ToSheet(args.CurrentPoint.Position) };
-        presenter.UnprocessedInput.PointerMoved += (_, args) => _eraserPath?.Add(ToSheet(args.CurrentPoint.Position));
+        // These positions are the ink canvas's own, which are the sheet's: scrolling and the Viewbox are taken into account already.
+        presenter.UnprocessedInput.PointerPressed += (_, args) => _eraserPath = new List<Point> { args.CurrentPoint.Position };
+        presenter.UnprocessedInput.PointerMoved += (_, args) => _eraserPath?.Add(args.CurrentPoint.Position);
         presenter.UnprocessedInput.PointerReleased += (_, _) => Guard(EndEraserAsync);
         presenter.UnprocessedInput.PointerLost += (_, _) => _eraserPath = null;
         _readTimer.Tick += (_, _) => Guard(ReadAsync);
@@ -170,9 +171,6 @@ public sealed partial class ScorePage : Page
         await FileIO.WriteTextAsync(file, _sheet.ToJson());
     }
 
-    /// <summary>A point the window reports, on the page (which the Viewbox scales).</summary>
-    Point ToSheet(Point windowPoint) => Sheet.TransformToVisual(Window.Current.Content).Inverse.TransformPoint(windowPoint);
-
     // ---------- reading the ink ----------
 
     /// <summary>Reads all the ink on the page; what became notation comes off it.</summary>
@@ -259,7 +257,7 @@ public sealed partial class ScorePage : Page
             List<Point>? path;
             lock (_penEraserLock) { path = _penEraserPath; _penEraserPath = null; }
             if (path is { Count: > 0 })
-                _ = Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () => Guard(() => EraseAlongAsync(path.Select(ToSheet).ToList(), eraseInk: false)));
+                _ = Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () => Guard(() => EraseAlongAsync(path, eraseInk: false)));
         };
     }
 
